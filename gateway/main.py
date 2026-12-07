@@ -17,16 +17,34 @@ The gateway does five things before forwarding a request to the AI backend:
 
   3. RATE LIMITING   — Enforces per-user, per-role request budgets (rate_limiter.py).
 
-  4. ROUTING         — Forwards the request to LiteLLM, which distributes
+  4. MODEL SELECTION — Picks the right model automatically when the user sends
+                       model="auto", using keyword analysis of their prompt and
+                       their role.  Users can still override by naming a model.
+
+  5. ROUTING         — Forwards the request to LiteLLM, which distributes
                        it to the correct vLLM backend.
 
-  5. AUDIT LOGGING   — Records every request and response for compliance (audit.py).
+  6. AUDIT LOGGING   — Records every request and response for compliance (audit.py).
+                       The audit log captures BOTH the original model requested
+                       and the model that was actually chosen, plus the reason.
 
 WHY A GATEWAY?
 --------------
 Without a gateway, every application team would need to handle auth, rate
 limiting, and audit logging themselves.  One gateway means one place to change
 security policy, one place to monitor usage, and one place to add new features.
+
+MODEL SELECTION MODES
+---------------------
+  Explicit   — user passes model="code" (or any alias). The gateway validates it
+                against the user's allowed_models and uses it as-is.
+
+  Automatic  — user passes model="auto" (or omits the model field entirely).
+                The gateway calls infer_model() to pick the best model based on:
+                  1. Keyword signals in the prompt (code, analysis, fast path)
+                  2. Prompt length (long prompts → analysis model)
+                  3. Role default (each role has a sensible fallback model)
+                The chosen model is recorded in the audit log with its reason.
 
 ENVIRONMENT VARIABLES
 ---------------------
@@ -65,6 +83,118 @@ from gateway.rate_limiter import rate_limiter
 
 LITELLM_URL: str = os.getenv("LITELLM_URL", "http://localhost:4000")
 GATEWAY_VERSION: str = "1.0.0"
+
+
+# ---------------------------------------------------------------------------
+# AUTOMATIC MODEL INFERENCE
+# ---------------------------------------------------------------------------
+
+# When a user sends model="auto", the gateway picks the best model for them
+# based on what they wrote.  This dict gives each role a sensible default
+# for when no stronger signal is detected.
+ROLE_DEFAULT_MODELS: dict[str, str] = {
+    "developer":   "code",       # developers mostly write/review code
+    "engineer":    "code",       # engineers default to technical model
+    "executive":   "analysis",   # executives mostly read long documents
+    "hr":          "general",    # HR: writing, policy, broad tasks
+    "maintenance": "general",    # ops: procedures, incident reports
+    "logistics":   "general",    # supply chain: emails, summaries
+    "admin":       "general",    # admins: unrestricted, pick general as safe default
+}
+
+# Keywords that strongly suggest the user is working on code.
+# Two or more hits → route to the "code" model.
+_CODE_SIGNALS: list[str] = [
+    "def ", "class ", "function", "import ", "return ",
+    "code", "bug", "error", "exception", "traceback", "debug",
+    "refactor", "unit test", "pytest", "sql", "query",
+    "script", "algorithm", "syntax", "compile", "runtime",
+    "variable", "loop", "array", "object", "method", "api",
+]
+
+# Keywords that suggest the user wants a detailed analysis of a long text.
+# One hit OR a long prompt → route to the "analysis" model.
+_ANALYSIS_SIGNALS: list[str] = [
+    "summarise", "summarize", "summary", "analyse", "analyze",
+    "analysis", "report", "document", "review this", "compare",
+    "evaluate", "assess", "breakdown", "explain in detail",
+    "key points", "bullet points", "executive summary",
+]
+
+# Prompts shorter than this character count are routed to the "fast" model
+# (a small 1.5B model) because they are simple questions that don't need a
+# large model — and the fast model responds in roughly half the time.
+_FAST_PROMPT_MAX_CHARS: int = 80
+
+# Prompts longer than this are almost certainly long-document tasks — route
+# to the "analysis" model regardless of keywords.
+_LONG_PROMPT_MIN_CHARS: int = 600
+
+
+def infer_model(
+    prompt: str,
+    role: str,
+    allowed_models: list[str],
+) -> tuple[str, str]:
+    """
+    Automatically choose the best model for a prompt, given the user's role.
+
+    This function implements the keyword-based routing strategy.  It is called
+    when the user sends model="auto".  It never routes outside the user's
+    allowed_models — RBAC is always respected even in auto mode.
+
+    Strategy (checked in priority order)
+    --------------------------------------
+    1. CODE detection  — if 2+ code keywords are found AND the user's role
+                         allows the code model → use "code"
+    2. ANALYSIS detection — if 1+ analysis keywords are found, OR the prompt
+                            is very long → use "analysis" (if allowed)
+    3. FAST path       — if the prompt is very short (< 80 chars) → use "fast"
+                         (saves GPU time; large model is overkill)
+    4. Role default    — fall back to the role's pre-configured default model
+    5. Final fallback  — use the first model in the user's allowed_models list
+
+    Parameters
+    ----------
+    prompt        : The user's latest message (last item in the messages list).
+    role          : The authenticated user's role (e.g. "developer", "hr").
+    allowed_models: The list of model aliases this role is permitted to use.
+
+    Returns
+    -------
+    (model_alias, reason)
+        model_alias — the chosen model name, guaranteed to be in allowed_models
+        reason      — a short human-readable string explaining the choice,
+                      recorded in the audit log for transparency
+    """
+    prompt_lower = prompt.lower()
+    prompt_len   = len(prompt)
+
+    # --- 1. CODE signals -------------------------------------------------------
+    code_hits = sum(1 for signal in _CODE_SIGNALS if signal in prompt_lower)
+    if code_hits >= 2 and "code" in allowed_models:
+        return "code", f"auto: {code_hits} code keywords detected"
+
+    # --- 2. ANALYSIS signals ---------------------------------------------------
+    analysis_hits = sum(1 for signal in _ANALYSIS_SIGNALS if signal in prompt_lower)
+    if analysis_hits >= 1 and "analysis" in allowed_models:
+        return "analysis", f"auto: analysis keyword detected ('{analysis_hits}' hits)"
+    if prompt_len > _LONG_PROMPT_MIN_CHARS and "analysis" in allowed_models:
+        return "analysis", f"auto: long prompt ({prompt_len} chars) → analysis model"
+
+    # --- 3. FAST path (very short, simple question) ----------------------------
+    if prompt_len < _FAST_PROMPT_MAX_CHARS and "fast" in allowed_models:
+        return "fast", f"auto: short prompt ({prompt_len} chars) → fast model"
+
+    # --- 4. Role default -------------------------------------------------------
+    role_default = ROLE_DEFAULT_MODELS.get(role, "general")
+    if role_default in allowed_models:
+        return role_default, f"auto: role default for '{role}'"
+
+    # --- 5. Final fallback -----------------------------------------------------
+    # Should never reach here if USER_ROLES is configured correctly,
+    # but we guard against it rather than crashing.
+    return allowed_models[0], "auto: fallback to first allowed model"
 
 # CORS_ORIGINS controls which web origins can call this API from a browser.
 # In production, list your internal domain(s) explicitly instead of "*".
@@ -343,14 +473,36 @@ async def chat(
     error_message: str | None = None
     result: dict[str, Any] = {}
 
-    # --- Step 1: Authorisation ---
-    # Check the user's role allows the model they requested.
     allowed_models = USER_ROLES[user.role]["allowed_models"]
-    if request.model not in allowed_models:
+
+    # --- Step 1: Model selection (explicit or automatic) ---
+    #
+    # Users have two ways to specify a model:
+    #
+    #   Explicit:  model="code"    → use that model (after checking permissions)
+    #   Automatic: model="auto"    → let the gateway infer the best model from
+    #                                the prompt text and the user's role
+    #
+    # "auto" never bypasses RBAC — infer_model() only picks from allowed_models.
+    routing_reason: str
+    if request.model.lower() in ("auto", ""):
+        model_to_use, routing_reason = infer_model(
+            prompt=request.messages[-1].content,
+            role=user.role,
+            allowed_models=allowed_models,
+        )
+    else:
+        model_to_use  = request.model
+        routing_reason = "explicit"
+
+    # --- Step 1b: Authorisation ---
+    # Reject explicit model requests that the role doesn't permit.
+    # Auto-routed requests are always within allowed_models by construction.
+    if model_to_use not in allowed_models:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
-                f"Your role '{user.role}' cannot access model '{request.model}'. "
+                f"Your role '{user.role}' cannot access model '{model_to_use}'. "
                 f"Your allowed models are: {allowed_models}"
             ),
         )
@@ -380,25 +532,24 @@ async def chat(
 
     # --- Step 4: Call LiteLLM ---
     litellm_payload = {
-        "model":      request.model,
-        "messages":   messages,
-        "max_tokens": effective_max_tokens,
+        "model":       model_to_use,     # resolved alias (may differ from request.model if "auto")
+        "messages":    messages,
+        "max_tokens":  effective_max_tokens,
         "temperature": request.temperature,
-        "user":       user.user_id,     # Passed to LiteLLM for its own logging
+        "user":        user.user_id,     # passed to LiteLLM for its own logging
     }
 
     try:
         result = await _call_litellm(litellm_payload)
     except HTTPException as exc:
         error_message = exc.detail
-        # Log the failed request before re-raising
         latency_ms = (time.perf_counter() - start_time) * 1000
         audit_logger.log_request(AuditEvent(
             user_id=user.user_id,
             username=user.username,
             role=user.role,
             department=user.department,
-            model_requested=request.model,
+            model_requested=request.model,   # what the client asked for (may be "auto")
             model_served="",
             prompt_tokens=0,
             completion_tokens=0,
@@ -417,16 +568,19 @@ async def chat(
     prompt_tokens     = usage_raw.get("prompt_tokens", 0)
     completion_tokens = usage_raw.get("completion_tokens", 0)
 
-    # LiteLLM populates the "model" field with the actual model name that served the request.
-    model_served = result.get("model", request.model)
+    # LiteLLM populates "model" with the real model name that served the request.
+    model_served = result.get("model", model_to_use)
 
     # --- Step 6: Audit log ---
+    # We record BOTH the original client request (model_requested) AND the
+    # resolved model (model_served).  When routing_reason starts with "auto:"
+    # the two will differ — this is intentional and auditable.
     audit_logger.log_request(AuditEvent(
         user_id=user.user_id,
         username=user.username,
         role=user.role,
         department=user.department,
-        model_requested=request.model,
+        model_requested=f"{request.model} ({routing_reason})",
         model_served=model_served,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -435,9 +589,12 @@ async def chat(
     ))
 
     # --- Step 7: Return structured response ---
+    # The response tells the client which model was actually used.
+    # If routing_reason contains "auto:", the client learns the inferred model
+    # via served_by — useful for dashboards and debugging.
     return ChatResponse(
         id=result.get("id", request_id),
-        model=request.model,
+        model=model_to_use,     # the resolved model, not "auto"
         content=content,
         usage=Usage(
             prompt_tokens=prompt_tokens,

@@ -60,7 +60,9 @@ Different roles have different **rate limits**, **token budgets** and **allowed 
 10. [The gRPC API — High-Throughput Internal Services](#10-the-grpc-api--high-throughput-internal-services)
 11. [Security and Governance](#11-security-and-governance)
 12. [Extending the Platform](#12-extending-the-platform)
-13. [Repository Layout](#13-repository-layout)
+13. [How the Gateway Decides Which Model to Use — Routing Strategies](#13-how-the-gateway-decides-which-model-to-use--routing-strategies)
+14. [Rate Limiting — How the Platform Controls Usage](#14-rate-limiting--how-the-platform-controls-usage)
+15. [Repository Layout](#15-repository-layout)
 
 ---
 
@@ -679,7 +681,385 @@ Replace `Qwen/Qwen2.5-7B-Instruct` with `Qwen/Qwen2.5-72B-Instruct` in `docker-c
 
 ---
 
-## 13. Repository Layout
+## 13. How the Gateway Decides Which Model to Use — Routing Strategies
+
+When a request arrives at the gateway, something has to decide which model processes it. There are four distinct strategies — from the simplest to the most sophisticated. This platform ships with the first two and is designed so you can add the others incrementally.
+
+---
+
+### Strategy 1 — Explicit Selection (the default)
+
+The user (or the calling application) names the model directly in the request:
+
+```python
+response = requests.post("/v1/chat", json={
+    "model": "code",          # the application says exactly what it wants
+    "messages": [{"role": "user", "content": "Review this function..."}]
+})
+```
+
+The gateway validates that the user's role permits that model, then forwards it. If validation fails, the request is rejected immediately with a clear error — the GPU never sees it.
+
+**How it works in code** (`gateway/main.py`):
+```python
+if model_to_use not in USER_ROLES[user.role]["allowed_models"]:
+    raise HTTPException(403, f"Role '{user.role}' cannot access model '{model_to_use}'")
+```
+
+| Pros | Cons |
+|---|---|
+| Completely predictable — same input always goes to same model | The developer must know which model to pick |
+| Easy to audit — no inference logic to explain | Friction for end users who do not know model names |
+| Zero added latency | A wrong choice (e.g. sending docs to `fast`) gives worse results |
+| Works with every tool that speaks the OpenAI API | Each department needs documentation on which model to use |
+
+**Best for:** internal developer tools, API integrations where the calling service knows exactly what it needs.
+
+---
+
+### Strategy 2 — Automatic Keyword Inference (what `model="auto"` does)
+
+Send `model: "auto"` and the gateway reads your prompt to pick the best model for you. This is the new feature added in this update — it lives in `infer_model()` in `gateway/main.py`.
+
+```python
+response = requests.post("/v1/chat", json={
+    "model": "auto",          # let the gateway decide
+    "messages": [{"role": "user", "content": "Debug this Python traceback..."}]
+})
+# Gateway detects "traceback", "debug", "Python" → routes to "code" model
+# Response includes: "model": "code", so the caller learns what was chosen
+```
+
+**How the decision is made** (priority order):
+
+```
+Prompt arrives with model="auto"
+         │
+         ▼
+1. Count CODE keywords ("def ", "bug", "traceback", "sql", ...)
+   Two or more hits AND "code" is in the user's allowed models?
+   → Route to "code"
+         │
+         ▼
+2. Count ANALYSIS keywords ("summarise", "evaluate", "report", ...)
+   One or more hits AND "analysis" is allowed?
+   OR prompt is very long (> 600 chars)?
+   → Route to "analysis"
+         │
+         ▼
+3. Is the prompt very short (< 80 chars)?
+   AND "fast" is allowed?
+   → Route to "fast" (simple question, big model is overkill)
+         │
+         ▼
+4. Use the role's default model
+   developer/engineer → "code"
+   executive          → "analysis"
+   hr/maintenance/logistics → "general"
+         │
+         ▼
+5. Fall back to the first model in the user's allowed list
+```
+
+The chosen model and the reason are both recorded in the audit log:
+```json
+{
+  "model_requested": "auto (auto: 3 code keywords detected)",
+  "model_served": "Qwen/Qwen2.5-Coder-7B-Instruct"
+}
+```
+
+| Pros | Cons |
+|---|---|
+| Zero friction for users — no need to know model names | Keyword matching can be wrong (a poem about bugs goes to "code") |
+| Saves GPU time — short questions hit the fast model automatically | Rule logic must be maintained as new models are added |
+| Fully auditable — the reason is logged with every request | Does not understand context or domain-specific vocabulary |
+| No extra infrastructure — runs in-process, adds < 1 ms latency | A single keyword can mislead it ("review this policy" → analysis, not code) |
+
+**Best for:** end-user chat interfaces, HR tools, executive dashboards where users should not have to think about model names.
+
+---
+
+### Strategy 3 — Semantic Routing (embedding-based, not yet built in)
+
+Instead of matching keywords, run a tiny **embedding model** (~80 MB) to measure how similar the user's prompt is to a short description of each model's specialty. The model whose description is most similar wins.
+
+```python
+from sentence_transformers import SentenceTransformer, util
+
+router = SentenceTransformer("all-MiniLM-L6-v2")   # 80 MB, loads once at startup
+
+MODEL_DESCRIPTIONS = {
+    "code":     "code review debugging programming software development tests",
+    "analysis": "summarise documents reports executive briefing analysis evaluation",
+    "fast":     "quick simple short answer lookup basic question",
+    "general":  "writing email policy HR logistics operations general purpose",
+}
+
+def semantic_route(prompt: str, allowed_models: list[str]) -> str:
+    prompt_vec = router.encode(prompt)
+    scores = {
+        model: util.cos_sim(prompt_vec, router.encode(desc)).item()
+        for model, desc in MODEL_DESCRIPTIONS.items()
+        if model in allowed_models
+    }
+    return max(scores, key=scores.get)
+```
+
+**To add this to the platform:** replace the `infer_model()` call in `gateway/main.py` with `semantic_route()`. Add `sentence-transformers` to `gateway/requirements.txt`. The router model loads once at startup via the `lifespan()` function.
+
+| Pros | Cons |
+|---|---|
+| Understands meaning, not just words — "debug this crash" and "traceback analysis" both go to "code" | Adds ~80 MB to the container image |
+| Handles new phrasings without updating keyword lists | First request is slow while the router model warms up (~0.5 s) |
+| Works across languages — a French prompt routes correctly | Adds ~5 ms latency per request (embedding the prompt) |
+| A single function, no keyword maintenance | Still based on similarity to descriptions you write — garbage descriptions → garbage routing |
+
+**Best for:** multilingual deployments, platforms where end-user vocabulary is unpredictable.
+
+---
+
+### Strategy 4 — LLM-Based Meta-Routing (the most capable, the most expensive)
+
+Use a small fast LLM to read the prompt and decide which model to use. The router LLM outputs a structured JSON decision:
+
+```python
+async def llm_route(prompt: str, allowed_models: list[str]) -> str:
+    system = f"""
+    You are a routing assistant. Given a user prompt, choose the best model from: {allowed_models}.
+    Respond with a single JSON object: {{"model": "<choice>", "reason": "<one sentence>"}}
+    """
+    result = await call_fast_model(messages=[
+        {"role": "system", "content": system},
+        {"role": "user",   "content": prompt}
+    ])
+    return json.loads(result)["model"]
+```
+
+| Pros | Cons |
+|---|---|
+| Most intelligent — understands nuance, context and ambiguity | You need an LLM to route to an LLM — costs tokens on every request |
+| Can reason about multi-part requests | Adds latency equal to a full fast-model inference (~200–500 ms) |
+| Can explain its routing decision in plain language | Non-deterministic — the same prompt may route differently on different days |
+| Easily extended to route between dozens of specialist models | More failure points — the router itself can fail or hallucinate |
+
+**Best for:** very large platforms with many specialist models where the routing decision is complex and high-stakes (e.g., medical, legal, financial).
+
+---
+
+### Which Routing Strategy Should You Use?
+
+```
+Is this a machine-to-machine API call where the calling service knows exactly what it needs?
+  └─ YES → Strategy 1: Explicit. Simple, predictable, zero overhead.
+
+Is this a human-facing chat interface where users should not think about model names?
+  └─ YES → Strategy 2: Keyword auto-routing. Fast, free, good enough for most cases.
+              └─ Are users multilingual or phrasing things in unpredictable ways?
+                   └─ YES → Strategy 3: Semantic routing. Worth the 5 ms and 80 MB.
+
+Do you have 10+ specialist models where the routing choice matters a great deal?
+  └─ YES → Strategy 4: LLM meta-routing. Accept the cost and latency as a trade-off for accuracy.
+```
+
+The platform uses **Strategy 1 by default** (explicit model in the request) and **Strategy 2 when `model="auto"`** is passed. Strategies 3 and 4 can be dropped in by replacing the `infer_model()` call in `gateway/main.py`.
+
+---
+
+## 14. Rate Limiting — How the Platform Controls Usage
+
+Rate limiting is how the platform prevents any single user from consuming all the GPU capacity, accidentally or intentionally. Without it, one user running a batch job could make the platform unresponsive for everyone else.
+
+There are several ways to implement rate limiting. Here is how they compare, and what this platform uses.
+
+---
+
+### Approach 1 — Sliding Window (what this platform uses)
+
+Track each user's request timestamps in a time window that slides forward with time. At any moment, count how many requests fall within the last N seconds. If the count exceeds the limit, reject the request.
+
+**How it works in code** (`gateway/rate_limiter.py`):
+
+```python
+from collections import deque
+import threading, time
+
+class RateLimiter:
+    def __init__(self):
+        self._windows: dict[str, deque] = {}   # user_id → timestamps
+        self._lock = threading.Lock()
+
+    def check_rate_limit(self, user_id: str, role: str):
+        limit = USER_ROLES[role]["requests_per_minute"]
+        now   = time.monotonic()
+        cutoff = now - 60.0            # only keep the last 60 seconds
+
+        with self._lock:
+            window = self._windows.setdefault(user_id, deque())
+
+            # Remove timestamps older than the window
+            while window and window[0] < cutoff:
+                window.popleft()
+
+            if len(window) >= limit:
+                raise HTTPException(429, "Rate limit exceeded")
+
+            window.append(now)         # record this request
+```
+
+**Visual example** (limit = 3 requests per minute):
+
+```
+Time →   0s    10s   20s   30s   40s   50s   60s   70s   80s
+Req:     [R1]  [R2]  [R3]  [R4?]       [R5?]
+         ✓     ✓     ✓    REJECT!       ✓ (R1 expired)
+                           window full  window now has R2,R3 only
+```
+
+| Pros | Cons |
+|---|---|
+| Smooth — no sudden quota resets at the top of the minute | Each user needs a deque in memory (~100 bytes per active user) |
+| Accurate — burst protection works in real time | Memory grows with the number of active users |
+| Simple code, easy to understand and audit | In a multi-process deployment, each worker has its own counter — a user can exceed the limit by factor N if there are N workers |
+| No external dependencies — works in a single process | |
+
+**The multi-process problem:** this platform runs 4 uvicorn workers per gateway pod. A user with a 30 req/min limit could send 30 to each worker = 120 total. For strict enforcement across workers, use Redis (see Approach 3 below).
+
+---
+
+### Approach 2 — Fixed Window
+
+Divide time into fixed buckets (e.g., one per minute). Each user gets N requests per bucket. The counter resets hard at the start of each new bucket.
+
+```python
+def check_fixed_window(user_id: str, limit: int) -> bool:
+    bucket = int(time.time() // 60)   # current minute number
+    key    = f"{user_id}:{bucket}"
+    count  = cache.get(key, 0) + 1
+    cache[key] = count
+    return count <= limit
+```
+
+**The thundering-herd problem:**
+
+```
+  :59   User sends 30 requests → allowed (bucket N, count 30)
+  :00   Bucket resets → User sends 30 more → allowed (bucket N+1, count 30)
+  Result: 60 requests in 2 seconds — twice the intended limit
+```
+
+| Pros | Cons |
+|---|---|
+| Very simple to implement | Burst problem at the boundary — 2× the limit is possible in 2 seconds |
+| Predictable reset times (users know when their quota refills) | Unfair to users who spread requests evenly |
+| Works well with Redis `INCR` and `EXPIRE` | |
+
+**Best for:** billing systems where users need a predictable monthly quota (e.g. "10,000 requests per month") rather than a throughput limit.
+
+---
+
+### Approach 3 — Token Bucket
+
+Each user has a "bucket" that fills with tokens at a steady rate. Each request costs one token. If the bucket is empty, the request is queued or rejected. The bucket has a maximum capacity, which limits burst size.
+
+```
+Fill rate: 1 token every 2 seconds (= 30 tokens/min)
+Max capacity: 10 tokens (burst of 10, then smooth rate)
+
+Time →   0s         Bucket: 10/10 (full)
+         10 requests → Bucket: 0/10
+         0–20s       → Refills to 10/10 (10 tokens × 1 token/2s)
+         1 request    → Bucket: 9/10
+```
+
+| Pros | Cons |
+|---|---|
+| Naturally handles bursty traffic — allows short bursts then enforces average rate | Slightly more complex state: need to track both token count and last refill time |
+| Rate is smooth, not choppy | Burst capacity must be tuned carefully — too high and it doesn't protect, too low and it frustrates legitimate users |
+| Widely used in network equipment (routers use this) | |
+
+**Best for:** background jobs that naturally burst then go quiet (e.g. a batch script that sends 20 requests on startup, then one every few minutes).
+
+---
+
+### Approach 4 — Distributed Rate Limiting with Redis
+
+For a production deployment with multiple gateway instances or pods, local in-memory counters are insufficient — each pod keeps its own count. The fix is to centralise the counter in **Redis**, which supports atomic increment operations.
+
+```python
+import redis
+
+r = redis.Redis.from_url("redis://redis:6379/0")
+
+def check_rate_limit_redis(user_id: str, limit: int) -> bool:
+    key    = f"ratelimit:{user_id}"
+    pipe   = r.pipeline()
+    now    = time.time()
+    cutoff = now - 60.0
+
+    # Atomic sliding window using a sorted set
+    pipe.zremrangebyscore(key, 0, cutoff)        # remove old entries
+    pipe.zadd(key, {str(now): now})              # add current timestamp
+    pipe.zcard(key)                              # count entries in window
+    pipe.expire(key, 120)                        # auto-clean after 2 minutes
+    _, _, count, _ = pipe.execute()
+
+    return count <= limit
+```
+
+This uses a **Redis sorted set** where each member is a request timestamp and the score is the same timestamp. The `zremrangebyscore` call prunes stale entries atomically before counting.
+
+| Pros | Cons |
+|---|---|
+| Works correctly across multiple gateway instances and pods | Requires Redis (already in this platform's docker-compose) |
+| A single source of truth — rate limit is global, not per-pod | Each request makes a Redis round-trip (~1–2 ms on a local network) |
+| Redis pipelines make the multi-step operation atomic | Redis becomes a dependency — if it goes down, rate limiting breaks (fail-open vs fail-closed policy needed) |
+| Scales to hundreds of gateway pods with no code change | |
+
+**This is the production-ready upgrade path.** The platform already includes Redis in `docker-compose.yml`. To enable it: replace the `deque`-based `RateLimiter` class in `gateway/rate_limiter.py` with the Redis implementation above and add `redis` to `gateway/requirements.txt`.
+
+---
+
+### Approach 5 — API Gateway / Service Mesh Rate Limiting
+
+Offload rate limiting entirely to the infrastructure layer: a cloud API gateway (AWS API Gateway, Kong, Nginx Plus) or a service mesh (Istio, Envoy) handles it before the request reaches your application code.
+
+```yaml
+# Kong example: 30 req/min per consumer
+plugins:
+  - name: rate-limiting
+    config:
+      minute: 30
+      policy: local          # or "redis" for distributed
+      limit_by: consumer     # or "ip", "header"
+```
+
+| Pros | Cons |
+|---|---|
+| Zero application code — rate limiting is infrastructure config | Requires Kong, Envoy, Istio or a cloud gateway (more ops complexity) |
+| Works identically for every service behind the gateway | Less flexible — harder to do role-based limits in YAML config |
+| Battle-tested at massive scale (millions of requests/second) | Debugging is harder — the rejection happens before your logs |
+| Rate limit state shared automatically across all instances | |
+
+**Best for:** very large-scale deployments where you are already running Istio or Kong, and you want one consistent rate-limiting policy across all your microservices.
+
+---
+
+### Which Approach Should You Use?
+
+| Scenario | Recommendation |
+|---|---|
+| Single-server deployment or development | **Approach 1** (sliding window, in memory) — already built in |
+| Multi-pod Kubernetes deployment | **Approach 4** (Redis sliding window) — upgrade from Approach 1 |
+| Need predictable monthly quota per user | **Approach 2** (fixed window) with Redis |
+| Background batch jobs with bursty traffic | **Approach 3** (token bucket) |
+| Already running Istio / Kong | **Approach 5** (infrastructure layer) |
+
+> The current platform uses **Approach 1** (in-memory sliding window). It is correct for a single gateway process and correct for the demo. For production Kubernetes with multiple replicas, upgrade to **Approach 4** — the Redis infrastructure is already in `docker-compose.yml`, so it is a one-file code change.
+
+---
+
+## 15. Repository Layout
 
 ```
 Enterprise-vLLM-AI-Platform/
