@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 650" width="1100" height="650" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <filter id="card-shadow">
+      <feDropShadow dx="2" dy="3" stdDeviation="4" flood-color="#00000025"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1100" height="650" fill="#F0F3F7"/>
+
+  <!-- Title -->
+  <text x="550" y="38" text-anchor="middle" font-size="20" font-weight="bold" fill="#2C3E50">Enterprise User Roles and AI Use Cases</text>
+  <text x="550" y="58" text-anchor="middle" font-size="12" fill="#7F8C8D">Each role is routed to the most suitable model — governance is automatic</text>
+  <line x1="40" y1="68" x2="1060" y2="68" stroke="#BDC3C7" stroke-width="1"/>
+
+  <!-- ════════════ ROW 1 ════════════ -->
+
+  <!-- CARD 1: Developer -->
+  <rect x="42" y="82" width="310" height="158" rx="10" fill="white" filter="url(#card-shadow)"/>
+  <rect x="42" y="82" width="310" height="44" rx="10" fill="#4A90D9"/>
+  <rect x="42" y="112" width="310" height="14" fill="#4A90D9"/>
+  <text x="62" y="110" font-size="22" fill="white">👨‍💻</text>
+  <text x="92" y="108" font-size="15" font-weight="bold" fill="white">Developer</text>
+  <text x="286" y="108" font-size="11" fill="#D6EAF8">Engineering</text>
+  <text x="62" y="148" font-size="11" fill="#7F8C8D">Model alias:</text>
+  <text x="145" y="148" font-size="11" font-weight="bold" fill="#4A90D9">code</text>
+  <text x="62" y="168" font-size="11" fill="#7F8C8D">Use cases:</text>
+  <text x="62" y="186" font-size="11" fill="#2C3E50">• Code review and improvement suggestions</text>
+  <text x="62" y="202" font-size="11" fill="#2C3E50">• Automated unit test generation</text>
+  <text x="62" y="218" font-size="11" fill="#2C3E50">• Debugging help and root cause analysis</text>
+  <rect x="246" y="218" width="90" height="16" rx="8" fill="#EBF5FB"/>
+  <text x="291" y="230" text-anchor="middle" font-size="9" fill="#4A90D9">60 req/min</text>
+
+  <!-- CARD 2: Engineer -->
+  <rect x="394" y="82" width="310" height="158" rx="10" fill="white" filter="url(#card-shadow)"/>
+  <rect x="394" y="82" width="310" height="44" rx="10" fill="#5BA65B"/>
+  <rect x="394" y="112" width="310" height="14" fill="#5BA65B"/>
+  <text x="414" y="110" font-size="22" fill="white">🔧</text>
+  <text x="444" y="108" font-size="15" font-weight="bold" fill="white">Engineer</text>
+  <text x="618" y="108" font-size="11" fill="#D5F5E3">Infrastructure</text>
+  <text x="414" y="148" font-size="11" fill="#7F8C8D">Model alias:</text>
+  <text x="497" y="148" font-size="11" font-weight="bold" fill="#5BA65B">code / general</text>
+  <text x="414" y="168" font-size="11" fill="#7F8C8D">Use cases:</text>
+  <text x="414" y="186" font-size="11" fill="#2C3E50">• Architecture Q&amp;A and design review</text>
+  <text x="414" y="202" font-size="11" fill="#2C3E50">• Auto-generate technical documentation</text>
+  <text x="414" y="218" font-size="11" fill="#2C3E50">• Infrastructure troubleshooting analysis</text>
+  <rect x="598" y="218" width="90" height="16" rx="8" fill="#EAFAF1"/>
+  <text x="643" y="230" text-anchor="middle" font-size="9" fill="#5BA65B">60 req/min</text>
+
+  <!-- CARD 3: Executive -->
+  <rect x="746" y="82" width="310" height="158" rx="10" fill="white" filter="url(#card-shadow)"/>
+  <rect x="746" y="82" width="310" height="44" rx="10" fill="#E8A838"/>
+  <rect x="746" y="112" width="310" height="14" fill="#E8A838"/>
+  <text x="766" y="110" font-size="22" fill="white">📊</text>
+  <text x="796" y="108" font-size="15" font-weight="bold" fill="white">Executive (CEO/CTO)</text>
+  <text x="766" y="148" font-size="11" fill="#7F8C8D">Model alias:</text>
+  <text x="849" y="148" font-size="11" font-weight="bold" fill="#E8A838">analysis / general</text>
+  <text x="766" y="168" font-size="11" fill="#7F8C8D">Use cases:</text>
+  <text x="766" y="186" font-size="11" fill="#2C3E50">• Summarise long board reports instantly</text>
+  <text x="766" y="202" font-size="11" fill="#2C3E50">• Draft strategic memos and updates</text>
+  <text x="766" y="218" font-size="11" fill="#2C3E50">• Q&amp;A over company data and KPIs</text>
+  <rect x="950" y="218" width="90" height="16" rx="8" fill="#FEFBD8"/>
+  <text x="995" y="230" text-anchor="middle" font-size="9" fill="#E8A838">20 req/min</text>
+
+  <!-- ════════════ ROW 2 ════════════ -->
+
+  <!-- CARD 4: HR -->
+  <rect x="42" y="262" width="310" height="158" rx="10" fill="white" filter="url(#card-shadow)"/>
+  <rect x="42" y="262" width="310" height="44" rx="10" fill="#C97DD9"/>
+  <rect x="42" y="292" width="310" height="14" fill="#C97DD9"/>
+  <text x="62" y="290" font-size="22" fill="white">👥</text>
+  <text x="92" y="288" font-size="15" font-weight="bold" fill="white">Human Resources (HR)</text>
+  <text x="62" y="328" font-size="11" fill="#7F8C8D">Model alias:</text>
+  <text x="145" y="328" font-size="11" font-weight="bold" fill="#C97DD9">general</text>
+  <text x="62" y="348" font-size="11" fill="#7F8C8D">Use cases:</text>
+  <text x="62" y="366" font-size="11" fill="#2C3E50">• Write job descriptions and postings</text>
+  <text x="62" y="382" font-size="11" fill="#2C3E50">• Draft HR policies and handbooks</text>
+  <text x="62" y="398" font-size="11" fill="#2C3E50">• Generate structured interview questions</text>
+  <rect x="246" y="398" width="90" height="16" rx="8" fill="#F5EEF8"/>
+  <text x="291" y="410" text-anchor="middle" font-size="9" fill="#C97DD9">30 req/min</text>
+
+  <!-- CARD 5: Maintenance -->
+  <rect x="394" y="262" width="310" height="158" rx="10" fill="white" filter="url(#card-shadow)"/>
+  <rect x="394" y="262" width="310" height="44" rx="10" fill="#E85858"/>
+  <rect x="394" y="292" width="310" height="14" fill="#E85858"/>
+  <text x="414" y="290" font-size="22" fill="white">🛠️</text>
+  <text x="444" y="288" font-size="15" font-weight="bold" fill="white">Maintenance &amp; Ops</text>
+  <text x="414" y="328" font-size="11" fill="#7F8C8D">Model alias:</text>
+  <text x="497" y="328" font-size="11" font-weight="bold" fill="#E85858">general</text>
+  <text x="414" y="348" font-size="11" fill="#7F8C8D">Use cases:</text>
+  <text x="414" y="366" font-size="11" fill="#2C3E50">• Analyse incident logs and root causes</text>
+  <text x="414" y="382" font-size="11" fill="#2C3E50">• Auto-generate runbooks and SOPs</text>
+  <text x="414" y="398" font-size="11" fill="#2C3E50">• Troubleshooting guides from error logs</text>
+  <rect x="598" y="398" width="90" height="16" rx="8" fill="#FDEDEC"/>
+  <text x="643" y="410" text-anchor="middle" font-size="9" fill="#E85858">30 req/min</text>
+
+  <!-- CARD 6: Logistics -->
+  <rect x="746" y="262" width="310" height="158" rx="10" fill="white" filter="url(#card-shadow)"/>
+  <rect x="746" y="262" width="310" height="44" rx="10" fill="#5BBDBE"/>
+  <rect x="746" y="292" width="310" height="14" fill="#5BBDBE"/>
+  <text x="766" y="290" font-size="22" fill="white">🚚</text>
+  <text x="796" y="288" font-size="15" font-weight="bold" fill="white">Logistics &amp; Supply Chain</text>
+  <text x="766" y="328" font-size="11" fill="#7F8C8D">Model alias:</text>
+  <text x="849" y="328" font-size="11" font-weight="bold" fill="#5BBDBE">general</text>
+  <text x="766" y="348" font-size="11" fill="#7F8C8D">Use cases:</text>
+  <text x="766" y="366" font-size="11" fill="#2C3E50">• Explain shipping delays and exceptions</text>
+  <text x="766" y="382" font-size="11" fill="#2C3E50">• Draft supplier communication emails</text>
+  <text x="766" y="398" font-size="11" fill="#2C3E50">• Summarise procurement reports</text>
+  <rect x="950" y="398" width="90" height="16" rx="8" fill="#E8F8F8"/>
+  <text x="995" y="410" text-anchor="middle" font-size="9" fill="#5BBDBE">30 req/min</text>
+
+  <!-- ════════════ MODEL ROUTING SUMMARY ════════════ -->
+  <rect x="42" y="444" width="1014" height="92" rx="10" fill="white" filter="url(#card-shadow)"/>
+  <text x="62" y="468" font-size="13" font-weight="bold" fill="#2C3E50">Model Routing Summary</text>
+  <line x1="62" y1="474" x2="1038" y2="474" stroke="#ECF0F1" stroke-width="1"/>
+
+  <!-- code model -->
+  <rect x="62" y="482" width="10" height="10" rx="2" fill="#6C3483"/>
+  <text x="80" y="492" font-size="11" font-weight="bold" fill="#6C3483">code</text>
+  <text x="120" y="492" font-size="11" fill="#2C3E50">→ Qwen2.5-Coder-7B-Instruct (Developer, Engineer)</text>
+
+  <!-- general model -->
+  <rect x="62" y="500" font-size="11" width="10" height="10" rx="2" fill="#8E44AD"/>
+  <text x="80" y="510" font-size="11" font-weight="bold" fill="#8E44AD">general</text>
+  <text x="135" y="510" font-size="11" fill="#2C3E50">→ Qwen2.5-7B-Instruct (HR, Maintenance, Logistics)</text>
+
+  <!-- analysis model -->
+  <rect x="62" y="518" width="10" height="10" rx="2" fill="#7D3C98"/>
+  <text x="80" y="528" font-size="11" font-weight="bold" fill="#7D3C98">analysis</text>
+  <text x="140" y="528" font-size="11" fill="#2C3E50">→ Mistral-7B-Instruct (Executive — long documents &amp; reports)</text>
+
+  <!-- fast model -->
+  <rect x="550" y="482" width="10" height="10" rx="2" fill="#A569BD"/>
+  <text x="568" y="492" font-size="11" font-weight="bold" fill="#A569BD">fast</text>
+  <text x="600" y="492" font-size="11" fill="#2C3E50">→ Qwen2.5-1.5B-Instruct (Any role — simple/quick queries, low latency)</text>
+
+  <text x="568" y="510" font-size="11" fill="#7F8C8D">LiteLLM reads the "model" field in each request and routes accordingly.</text>
+  <text x="568" y="526" font-size="11" fill="#7F8C8D">Role-based defaults are enforced at the Gateway if no model is specified.</text>
+
+  <!-- Footer -->
+  <rect x="42" y="554" width="1014" height="34" rx="8" fill="#2C3E50"/>
+  <text x="549" y="576" text-anchor="middle" font-size="11" fill="#BDC3C7">All requests are authenticated with JWT · Rate-limited per role · Fully logged to the Audit Store</text>
+</svg>

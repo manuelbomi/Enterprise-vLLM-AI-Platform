@@ -1,0 +1,174 @@
+# =============================================================================
+# prometheus.yml — Prometheus Scrape Configuration
+# =============================================================================
+#
+# PURPOSE
+# -------
+# Prometheus scrapes (pulls) metrics from every component in the platform on
+# a regular interval. The metrics are stored in a time-series database and
+# used by Grafana dashboards and the alert rules in alerts.yml.
+#
+# HOW PROMETHEUS WORKS
+# --------------------
+# 1. Each service exposes a /metrics endpoint in the Prometheus exposition format.
+# 2. Prometheus fetches (scrapes) that endpoint every scrape_interval seconds.
+# 3. The metrics are stored with a timestamp and queryable via PromQL.
+# 4. Alert rules evaluate PromQL expressions; when a condition is true for the
+#    configured duration, Prometheus fires an alert to Alertmanager.
+#
+# ACCESSING PROMETHEUS
+# --------------------
+# After docker compose up, visit http://localhost:9090 to query metrics.
+# =============================================================================
+
+global:
+  # How often Prometheus fetches metrics from each target.
+  # 15 seconds is a reasonable default for infrastructure metrics.
+  # Reduce to 5s for high-frequency SLO monitoring; increase to 60s to
+  # reduce storage and network load on large clusters.
+  scrape_interval: 15s
+
+  # How often alert rules are evaluated.
+  # Must be <= scrape_interval. Keep them equal for simplicity.
+  evaluation_interval: 15s
+
+  # Labels applied to every time series scraped by this Prometheus instance.
+  # Useful when aggregating metrics from multiple Prometheus servers (federation).
+  external_labels:
+    environment: "production"
+    platform: "enterprise-ai"
+
+# Alert rule files to load. Prometheus evaluates these on every evaluation_interval.
+rule_files:
+  - "alerts.yml"
+
+# =============================================================================
+# SCRAPE CONFIGURATIONS
+# =============================================================================
+# Each job_name is a logical group of targets. Prometheus adds a job label
+# to every metric from that group so you can filter by service in dashboards.
+
+scrape_configs:
+
+  # ---------------------------------------------------------------------------
+  # Enterprise AI Gateway (FastAPI)
+  # ---------------------------------------------------------------------------
+  # Metrics exposed: HTTP request counts, latency histograms, active connections,
+  # rate-limit rejections, JWT auth failures, per-role usage counters.
+  # Key metrics to watch: http_requests_total, http_request_duration_seconds,
+  #   gateway_rate_limit_rejections_total, gateway_auth_failures_total
+  - job_name: "enterprise-ai-gateway"
+    static_configs:
+      - targets: ["gateway:8080"]
+        labels:
+          service: "gateway"
+          tier: "frontend"
+    # FastAPI with prometheus-fastapi-instrumentator exposes at /metrics
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # ---------------------------------------------------------------------------
+  # LiteLLM Proxy
+  # ---------------------------------------------------------------------------
+  # Metrics exposed: requests routed per model, token counts, upstream errors,
+  # cache hit rates, fallback activations.
+  # Key metrics: litellm_requests_total (by model), litellm_tokens_total,
+  #   litellm_upstream_errors_total
+  - job_name: "litellm-proxy"
+    static_configs:
+      - targets: ["litellm:4000"]
+        labels:
+          service: "litellm"
+          tier: "routing"
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # ---------------------------------------------------------------------------
+  # vLLM — General Model (Qwen2.5-7B, alias: general)
+  # ---------------------------------------------------------------------------
+  # Metrics exposed by vLLM: GPU KV cache utilisation, queue depth,
+  # requests in-flight, tokens per second, time-to-first-token histograms.
+  # Key metrics: vllm:gpu_cache_usage_perc, vllm:num_requests_running,
+  #   vllm:request_success_total, vllm:time_to_first_token_seconds
+  - job_name: "vllm-general"
+    static_configs:
+      - targets: ["vllm-general:8000"]
+        labels:
+          service: "vllm"
+          model_alias: "general"
+          model: "Qwen2.5-7B-Instruct"
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # ---------------------------------------------------------------------------
+  # vLLM — Code Model (Qwen2.5-Coder-7B, alias: code)
+  # ---------------------------------------------------------------------------
+  # Same metrics as the general model; label distinguishes the backend.
+  - job_name: "vllm-code"
+    static_configs:
+      - targets: ["vllm-code:8001"]
+        labels:
+          service: "vllm"
+          model_alias: "code"
+          model: "Qwen2.5-Coder-7B-Instruct"
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # ---------------------------------------------------------------------------
+  # vLLM — Fast Model (Qwen2.5-1.5B, alias: fast)
+  # ---------------------------------------------------------------------------
+  # This model handles high-volume simple tasks. Watch queue depth closely
+  # during peak hours — if it climbs, consider adding a second replica.
+  - job_name: "vllm-fast"
+    static_configs:
+      - targets: ["vllm-fast:8002"]
+        labels:
+          service: "vllm"
+          model_alias: "fast"
+          model: "Qwen2.5-1.5B-Instruct"
+    metrics_path: /metrics
+    scrape_interval: 10s  # More frequent for the high-volume model
+
+  # ---------------------------------------------------------------------------
+  # vLLM — Analysis Model (Mistral-7B, alias: analysis)
+  # ---------------------------------------------------------------------------
+  # Long-context model. KV cache fills faster with large documents;
+  # monitor gpu_cache_usage_perc closely here.
+  - job_name: "vllm-analysis"
+    static_configs:
+      - targets: ["vllm-analysis:8003"]
+        labels:
+          service: "vllm"
+          model_alias: "analysis"
+          model: "Mistral-7B-Instruct-v0.3"
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # ---------------------------------------------------------------------------
+  # Node Exporter — Host-level hardware metrics
+  # ---------------------------------------------------------------------------
+  # Exposes: CPU usage, memory, disk I/O, network I/O, GPU metrics (via dcgm).
+  # Key metrics: node_cpu_seconds_total, node_memory_MemAvailable_bytes,
+  #   node_disk_io_time_seconds_total, DCGM_FI_DEV_GPU_UTIL
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          service: "node-exporter"
+          tier: "infrastructure"
+    scrape_interval: 30s  # Host metrics change slowly; 30s is sufficient
+
+  # ---------------------------------------------------------------------------
+  # cAdvisor — Container-level resource metrics
+  # ---------------------------------------------------------------------------
+  # Exposes per-container: CPU, memory, network, disk usage.
+  # Essential for detecting a runaway container that is starving other services.
+  # Key metrics: container_cpu_usage_seconds_total, container_memory_usage_bytes
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+        labels:
+          service: "cadvisor"
+          tier: "infrastructure"
+    metrics_path: /metrics
+    scrape_interval: 30s

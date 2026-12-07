@@ -1,0 +1,241 @@
+# =============================================================================
+# litellm/config.yaml — LiteLLM Proxy Routing Configuration
+# =============================================================================
+#
+# WHAT IS LITELLM?
+# ----------------
+# LiteLLM is an open-source proxy that sits between your application and your
+# AI models.  It speaks the OpenAI API format on the input side and translates
+# requests to whatever format each backend model needs.
+#
+# In this platform, LiteLLM does three jobs:
+#   1. ROUTING      — decides which vLLM instance handles each request based
+#                     on the model alias (e.g. "code" → vllm-code container)
+#   2. LOAD BALANCING — if you run multiple replicas of the same model, it
+#                     distributes load across them
+#   3. FALLBACKS    — if the primary model is unavailable, it retries on a
+#                     backup model automatically
+#
+# HOW TO READ THIS FILE
+# ---------------------
+# model_list     : defines every AI model available on the platform
+# router_settings: controls how requests are distributed across models
+# litellm_settings: platform-wide features (caching, callbacks, logging)
+# general_settings: authentication and database configuration
+# =============================================================================
+
+
+# =============================================================================
+# MODEL LIST
+# =============================================================================
+# Each entry registers one model alias.  The gateway (gateway/main.py) sends
+# requests using the model_name (e.g. "general").  LiteLLM translates that
+# alias into the real model name and routes it to the correct vLLM server.
+#
+# model_name    : The alias used in API requests.  Keep these short and stable.
+#                 Changing them is a breaking change for all API clients.
+# litellm_params: How to reach the actual model.
+#   model       : "openai/<hf-model-id>" tells LiteLLM to use the OpenAI-
+#                 compatible endpoint format (which vLLM provides).
+#   api_base    : The vLLM server's base URL.  In Docker Compose, this is the
+#                 container hostname.  In Kubernetes, it is the Service name.
+#   api_key     : vLLM does not require an API key by default.  Set this to
+#                 a real key if you configure vLLM with --api-key.
+# model_info    : Metadata for documentation and the /models endpoint.
+# =============================================================================
+
+model_list:
+
+  # ---------------------------------------------------------------------------
+  # GENERAL — Qwen 2.5-7B Instruct
+  # ---------------------------------------------------------------------------
+  # Best for: open-ended questions, document drafting, summarisation,
+  # general Q&A from all departments.  The default model for all roles.
+  # VRAM requirement: ~16 GB (fits on a single A10G or RTX 3090)
+  # ---------------------------------------------------------------------------
+  - model_name: general
+    litellm_params:
+      model: openai/Qwen/Qwen2.5-7B-Instruct
+      api_base: http://vllm-general:8000/v1
+      api_key: not-needed
+    model_info:
+      description: "General-purpose model for all departments (Q&A, drafting, summarisation)"
+      max_tokens: 4096
+      input_cost_per_token: 0.0
+      output_cost_per_token: 0.0
+
+  # ---------------------------------------------------------------------------
+  # CODE — Qwen 2.5-Coder-7B Instruct
+  # ---------------------------------------------------------------------------
+  # Best for: code review, bug detection, documentation generation, explaining
+  # algorithms.  Used by developers and engineers.
+  # VRAM requirement: ~16 GB
+  # Why a separate code model?
+  #   Code models are fine-tuned on programming datasets and produce
+  #   significantly better code than general models at the same parameter count.
+  # ---------------------------------------------------------------------------
+  - model_name: code
+    litellm_params:
+      model: openai/Qwen/Qwen2.5-Coder-7B-Instruct
+      api_base: http://vllm-code:8001/v1
+      api_key: not-needed
+    model_info:
+      description: "Code generation, review, and debugging for developers and engineers"
+      max_tokens: 4096
+      input_cost_per_token: 0.0
+      output_cost_per_token: 0.0
+
+  # ---------------------------------------------------------------------------
+  # FAST — Qwen 2.5-1.5B Instruct
+  # ---------------------------------------------------------------------------
+  # Best for: short questions, quick look-ups, simple classification tasks.
+  # Used by maintenance, logistics, and HR for routine queries.
+  # VRAM requirement: ~4 GB (fits on any modern GPU)
+  # Why a small model?
+  #   At 1.5B parameters this model responds in ~100ms on a single GPU.
+  #   For simple, structured tasks (e.g. "Is this shipment late? Yes/No")
+  #   accuracy is comparable to the 7B model but cost and latency are far lower.
+  # ---------------------------------------------------------------------------
+  - model_name: fast
+    litellm_params:
+      model: openai/Qwen/Qwen2.5-1.5B-Instruct
+      api_base: http://vllm-fast:8002/v1
+      api_key: not-needed
+    model_info:
+      description: "Low-latency model for simple tasks and high-volume requests"
+      max_tokens: 1024
+      input_cost_per_token: 0.0
+      output_cost_per_token: 0.0
+
+  # ---------------------------------------------------------------------------
+  # ANALYSIS — Mistral 7B Instruct v0.3
+  # ---------------------------------------------------------------------------
+  # Best for: long documents, detailed reports, complex reasoning.
+  # Used by executives and engineers for in-depth analysis.
+  # VRAM requirement: ~16 GB
+  # Why Mistral for analysis?
+  #   Mistral 7B has an extended context window (32K tokens) and excels at
+  #   following multi-step instructions — ideal for analysing long reports.
+  # ---------------------------------------------------------------------------
+  - model_name: analysis
+    litellm_params:
+      model: openai/mistralai/Mistral-7B-Instruct-v0.3
+      api_base: http://vllm-analysis:8003/v1
+      api_key: not-needed
+    model_info:
+      description: "Long-context analysis, detailed reports, and complex reasoning"
+      max_tokens: 8192
+      input_cost_per_token: 0.0
+      output_cost_per_token: 0.0
+
+  # ---------------------------------------------------------------------------
+  # GENERAL-FALLBACK — backup entry for the general model
+  # ---------------------------------------------------------------------------
+  # LiteLLM uses this if "general" is unreachable or returns errors.
+  # In production you might point this at a different server or region.
+  # ---------------------------------------------------------------------------
+  - model_name: general-fallback
+    litellm_params:
+      model: openai/Qwen/Qwen2.5-7B-Instruct
+      api_base: http://vllm-general:8000/v1
+      api_key: not-needed
+    model_info:
+      description: "Fallback entry for the general model"
+      max_tokens: 4096
+
+
+# =============================================================================
+# ROUTER SETTINGS
+# =============================================================================
+# Controls how LiteLLM selects which model entry to use when multiple entries
+# share the same model_name (i.e. when you run multiple replicas).
+#
+# routing_strategy options:
+#   "least-busy"       — sends to the replica with fewest in-flight requests
+#                        (best for latency under uneven load)
+#   "simple-shuffle"   — random selection (simplest, good baseline)
+#   "latency-based"    — sends to the fastest-responding replica
+#                        (requires latency tracking; best for SLO compliance)
+#
+# num_retries  : How many times to retry on failure before giving up.
+#                3 retries = 1 initial attempt + 3 retries = 4 total attempts.
+# timeout      : Seconds to wait for a response before treating it as failed.
+# retry_after  : Seconds to wait between retries.  Gives the backend time to recover.
+# =============================================================================
+
+router_settings:
+  routing_strategy: least-busy
+  num_retries: 3
+  timeout: 60
+  retry_after: 5
+
+  # Fallback configuration: if "general" fails all retries, try "general-fallback".
+  # Add similar entries for other models if you have backup servers.
+  fallbacks:
+    - general: [general-fallback]
+
+
+# =============================================================================
+# LITELLM SETTINGS
+# =============================================================================
+# Platform-wide features that apply to all models.
+#
+# success_callback / failure_callback:
+#   Functions called after every request (success or failure).
+#   "prometheus" — exposes metrics at /metrics for Prometheus scraping.
+#   Other options: "langfuse", "helicone", "s3", "datadog", "sentry"
+#
+# cache / cache_params:
+#   Caches identical prompts so repeated questions (e.g. "What is our leave
+#   policy?") are served from Redis without hitting the GPU again.
+#   This can reduce GPU usage by 20-40% in typical enterprise deployments
+#   where many users ask similar questions.
+#   type    : "redis" for production (persistent, shared across replicas)
+#             "local" for development (in-memory, not shared)
+#   host    : Redis container hostname in Docker Compose / Kubernetes service name
+#   port    : Default Redis port
+# =============================================================================
+
+litellm_settings:
+  success_callback:
+    - prometheus
+  failure_callback:
+    - prometheus
+
+  # Enable prompt caching via Redis.
+  # Remove this section if you do not have Redis in your deployment.
+  cache: true
+  cache_params:
+    type: redis
+    host: redis
+    port: 6379
+    ttl: 3600   # Cache responses for 1 hour.  Reduce for frequently-changing data.
+
+  # Drop user PII from logs.  Recommended for GDPR/HIPAA compliance.
+  # When true, LiteLLM replaces user IDs in its own logs with hashed values.
+  drop_params: false
+
+
+# =============================================================================
+# GENERAL SETTINGS
+# =============================================================================
+# Authentication and persistence for the LiteLLM proxy itself.
+#
+# master_key   : The API key that the gateway uses to call LiteLLM.
+#                IMPORTANT: change this in production and store it in a secret
+#                manager (AWS Secrets Manager, HashiCorp Vault, K8s Secret).
+#                Any client with this key has unrestricted access to all models.
+#
+# database_url : LiteLLM can persist usage data, virtual keys, and team
+#                spend budgets in PostgreSQL.  This enables the LiteLLM UI
+#                (at port 4000/ui) for monitoring and management.
+#                Format: postgresql://<user>:<password>@<host>:<port>/<db>
+# =============================================================================
+
+general_settings:
+  master_key: "sk-enterprise-master-key-change-in-production"
+  database_url: "postgresql://litellm:litellm@postgres:5432/litellm"
+
+  # UI dashboard settings — accessible at http://localhost:4000/ui
+  ui_access_mode: "all"      # "all" or "admin_only"
+  store_model_in_db: true    # Save model list to DB so UI can manage it

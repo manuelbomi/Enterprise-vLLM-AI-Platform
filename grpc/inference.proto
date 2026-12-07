@@ -1,0 +1,246 @@
+// =============================================================================
+// inference.proto — Enterprise AI Inference gRPC Service Contract
+// =============================================================================
+//
+// WHY gRPC ALONGSIDE REST?
+// ------------------------
+// The platform exposes BOTH a REST API (via FastAPI + LiteLLM) AND this gRPC
+// service. Each protocol serves a different client population:
+//
+//   REST (HTTP/JSON)
+//     • Web browsers, dashboards, and third-party tools
+//     • Developers prototyping with curl / Postman
+//     • Systems that already use OpenAI-compatible libraries
+//     • Human-facing applications where convenience matters more than speed
+//
+//   gRPC (HTTP/2 + Protocol Buffers)
+//     • Internal microservices that call the AI platform thousands of times/minute
+//     • Automated pipelines: ETL jobs, data classifiers, alert processors
+//     • Mobile and desktop applications needing efficient binary transport
+//     • Services written in Go, Java, or C++ that benefit from generated clients
+//     • Streaming responses to backend services (progressive text delivery)
+//
+// Key gRPC advantages for enterprise internal service mesh:
+//   - 5–10× smaller payload than JSON (binary serialisation)
+//   - Strongly typed contract: both sides use generated code from this file
+//   - Native bidirectional streaming (the ChatStream RPC below)
+//   - Built-in deadline propagation and cancellation
+//   - Works well with Kubernetes service mesh (Istio, Linkerd) for mTLS
+//
+// HOW TO GENERATE CLIENT/SERVER CODE
+// ------------------------------------
+// Python:
+//   pip install grpcio-tools
+//   python -m grpc_tools.protoc \
+//     -I./grpc \
+//     --python_out=./grpc \
+//     --grpc_python_out=./grpc \
+//     ./grpc/inference.proto
+//
+// Go:
+//   protoc --go_out=. --go-grpc_out=. grpc/inference.proto
+//
+// Java:
+//   protoc --java_out=src/main/java --grpc-java_out=src/main/java \
+//     grpc/inference.proto
+// =============================================================================
+
+syntax = "proto3";
+
+package enterprise_ai.v1;
+
+// Language-specific package/namespace options for generated code
+option go_package = "github.com/enterprise/ai-platform/grpc/inference;inference";
+option java_package = "com.enterprise.ai.inference";
+option java_outer_classname = "InferenceProto";
+// Python does not use a package option — the generated files land in the
+// directory you pass to --python_out above.
+
+// =============================================================================
+// SERVICE DEFINITION
+// =============================================================================
+
+// InferenceService is the main AI inference contract.
+// All internal microservices that need AI capabilities call this service.
+service InferenceService {
+
+  // Chat: a single request-response call.
+  // Use this for most AI tasks: document summarisation, classification,
+  // drafting, Q&A. The full response is returned when the model finishes.
+  rpc Chat(ChatRequest) returns (ChatResponse);
+
+  // ChatStream: server-side streaming.
+  // The response arrives as a stream of text chunks (tokens) rather than
+  // waiting for the complete response. Use this in UIs where the user should
+  // see text appearing as it is generated, like a chat interface.
+  rpc ChatStream(ChatRequest) returns (stream ChatChunk);
+
+  // ListModels: returns all models currently available on the platform.
+  // Call this at startup to validate that required models are loaded before
+  // sending inference requests.
+  rpc ListModels(ListModelsRequest) returns (ListModelsResponse);
+
+  // GetHealth: a lightweight liveness probe.
+  // Load balancers, Kubernetes readiness probes, and monitoring systems
+  // call this to verify the gRPC server is running and models are loaded.
+  rpc GetHealth(HealthRequest) returns (HealthResponse);
+}
+
+// =============================================================================
+// REQUEST / RESPONSE MESSAGES
+// =============================================================================
+
+// Message represents a single turn in a conversation.
+// Mirrors the OpenAI chat completions message format so the gRPC layer is
+// consistent with the REST API and clients can use the same domain model.
+message Message {
+  // role identifies who sent this message.
+  // Allowed values: "system", "user", "assistant"
+  // "system" sets the AI's persona and task context.
+  // "user" is the human turn. "assistant" is a prior AI response (for
+  // multi-turn conversations).
+  string role = 1;
+
+  // content is the text of the message.
+  // For the system role this is the instruction prompt.
+  // For the user role this is the question or task.
+  string content = 2;
+}
+
+// ChatRequest is the input for both Chat and ChatStream RPCs.
+message ChatRequest {
+  // request_id is a unique identifier for this call, set by the caller.
+  // Use UUIDs. Echoed back in the response so logs on both sides correlate.
+  // Also used for distributed tracing (pass as a trace span ID).
+  string request_id = 1;
+
+  // user_id identifies the person or service making the request.
+  // Used for per-user rate limiting, usage reporting, and audit logs.
+  // For human users this is their employee ID or SSO subject claim.
+  // For machine-to-machine calls use the service account name.
+  string user_id = 2;
+
+  // role is the RBAC role of the caller (e.g. "developer", "executive", "hr").
+  // The gRPC server uses this to enforce model-access policies:
+  // executives cannot call the code model; developers cannot call HR-only models.
+  string role = 3;
+
+  // model is the alias of the model to invoke (e.g. "general", "code").
+  // See vllm/model_registry.yaml for the full list of aliases.
+  // If the alias is unknown or the caller's role lacks access, the server
+  // returns a PERMISSION_DENIED status.
+  string model = 4;
+
+  // messages is the conversation history, oldest first.
+  // The first message MUST have role "system" with the task instruction.
+  // The last message MUST have role "user" with the current input.
+  repeated Message messages = 5;
+
+  // max_tokens limits the length of the generated response.
+  // Default: 1024. Max: depends on max_model_len in model_registry.yaml.
+  // A lower value reduces cost and latency; set it generously to avoid
+  // cut-off responses on tasks where output length is unpredictable.
+  int32 max_tokens = 6;
+
+  // temperature controls randomness: 0.0 = deterministic, 1.0 = creative.
+  // For classification and extraction tasks use 0.0 for reproducible results.
+  // For drafting, summarisation and brainstorming use 0.3–0.7.
+  float temperature = 7;
+
+  // department_context is an optional free-text field for audit and routing.
+  // Examples: "HR/Recruitment", "Engineering/DevOps", "Finance/Procurement".
+  // Not sent to the model — used for cost allocation and usage dashboards.
+  string department_context = 8;
+}
+
+// ChatResponse is the response from the Chat RPC (non-streaming).
+message ChatResponse {
+  // request_id echoes back the ID from ChatRequest for log correlation.
+  string request_id = 1;
+
+  // model is the alias of the model that produced this response.
+  // May differ from the requested model if LiteLLM routed to a fallback.
+  string model = 2;
+
+  // content is the full generated text response from the model.
+  string content = 3;
+
+  // prompt_tokens is how many tokens the input (messages) consumed.
+  // Used for cost accounting: input tokens are typically billed separately.
+  int32 prompt_tokens = 4;
+
+  // completion_tokens is how many tokens the model generated in its response.
+  // The sum (prompt_tokens + completion_tokens) must not exceed max_model_len.
+  int32 completion_tokens = 5;
+
+  // latency_ms is the end-to-end wall-clock time in milliseconds from when
+  // the gRPC server received the request to when it sent the response.
+  // Use this for SLO monitoring in your alerting system.
+  float latency_ms = 6;
+
+  // served_by identifies which vLLM backend instance handled this request.
+  // Format: "vllm-<alias>:<port>". Useful for debugging routing issues.
+  string served_by = 7;
+}
+
+// ChatChunk is one token (or small group of tokens) in a streaming response.
+// The ChatStream RPC returns a sequence of these until finished=true.
+message ChatChunk {
+  // request_id matches the request this chunk belongs to.
+  // Required for clients multiplexing multiple concurrent streams.
+  string request_id = 1;
+
+  // delta is the new text generated since the last chunk.
+  // Concatenate all deltas to reconstruct the full response.
+  // The final chunk (finished=true) may have an empty delta.
+  string delta = 2;
+
+  // finished is true on the last chunk, signalling the stream is complete.
+  // The client should stop waiting for more chunks after receiving this.
+  bool finished = 3;
+}
+
+// ListModelsRequest is intentionally empty — no input needed.
+// Proto3 requires explicit empty messages rather than using void.
+message ListModelsRequest {}
+
+// ListModelsResponse carries the catalog of available models.
+message ListModelsResponse {
+  // models is the list of all models registered on this platform instance.
+  repeated ModelInfo models = 1;
+}
+
+// ModelInfo describes a single available model.
+message ModelInfo {
+  // name is the model alias (e.g. "general", "code").
+  string name = 1;
+
+  // description is a human-readable summary of what the model is best for.
+  string description = 2;
+
+  // max_tokens is the maximum tokens this model accepts per request.
+  int32 max_tokens = 3;
+
+  // available is false if the model's vLLM backend is down or still loading.
+  // A gateway receiving available=false should route to a fallback.
+  bool available = 4;
+}
+
+// HealthRequest is intentionally empty.
+message HealthRequest {}
+
+// HealthResponse is returned by GetHealth for liveness/readiness probes.
+message HealthResponse {
+  // status is "healthy" when all models are loaded and serving,
+  // "degraded" if some models are unavailable, "unhealthy" if the
+  // server cannot serve any requests.
+  string status = 1;
+
+  // version is the platform version string (from the gateway's VERSION env var).
+  // Useful for validating that clients are talking to the expected release.
+  string version = 2;
+
+  // models_loaded is the count of model backends that are currently running.
+  // Compare against the expected count to detect partially-failed deployments.
+  int32 models_loaded = 3;
+}

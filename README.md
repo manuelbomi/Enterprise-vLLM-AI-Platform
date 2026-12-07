@@ -1,0 +1,755 @@
+# Enterprise vLLM AI Platform
+
+**A production-ready, self-hosted AI platform that lets every department in your company use large language models — securely, efficiently, and at a fraction of the cost of hosted APIs.**
+
+> Built on [vLLM](https://github.com/vllm-project/vllm) for high-throughput model serving and [LiteLLM](https://github.com/BerriAI/litellm) for intelligent routing and governance.
+
+<img src="docs/images/architecture.svg" alt="System Architecture" width="100%" />
+
+---
+
+## What This Project Is
+
+Large language models (LLMs) are genuinely useful in every part of a company:
+
+- A **developer** wants a code review without pasting their code into a public website
+- An **HR manager** wants to draft job descriptions faster
+- A **CTO** wants to turn a 40-page engineering report into a 5-bullet board update
+- A **logistics coordinator** wants to quickly write a supplier escalation email
+- A **maintenance technician** wants step-by-step troubleshooting guidance
+- A **CEO** wants a plain-English translation of a technical architecture decision
+
+The usual solution is to call a hosted API like OpenAI. That works, but it has three problems for an enterprise:
+
+1. **Cost** — at high volume, per-token pricing adds up fast
+2. **Privacy** — your data leaves the building (a problem for PII, PHI, financial data)
+3. **Control** — you depend on a third party for uptime, rate limits and pricing changes
+
+This platform solves all three. It runs **open-weight models on your own GPUs**, wraps them in a **secure, role-aware API gateway**, and uses **LiteLLM** to route each request to the right model automatically.
+
+---
+
+## Who Uses What
+
+<img src="docs/images/user_roles.svg" alt="User Roles and Models" width="100%" />
+
+| Department | Role | AI Model | Why This Model |
+|---|---|---|---|
+| Engineering | Developer | `code` — Qwen2.5-Coder-7B | Fine-tuned specifically on code |
+| Engineering | Engineer | `code` / `general` | Code + architecture analysis |
+| C-Suite | Executive | `analysis` — Mistral-7B | Long-context document summarisation |
+| Human Resources | HR | `general` — Qwen2.5-7B | Professional writing, broad knowledge |
+| Operations | Maintenance | `general` | Step-by-step operational guidance |
+| Supply Chain | Logistics | `general` | Business writing, analysis |
+
+Different roles have different **rate limits**, **token budgets** and **allowed models** — all enforced automatically by the gateway. A junior developer cannot accidentally run expensive long-context analysis queries; an executive cannot call the code model.
+
+---
+
+## Table of Contents
+
+1. [System Architecture](#1-system-architecture)
+2. [How vLLM Works — the Core Technology](#2-how-vllm-works--the-core-technology)
+3. [How LiteLLM Fits In — Routing and Governance](#3-how-litellm-fits-in--routing-and-governance)
+4. [The API Gateway — Auth, RBAC and Audit](#4-the-api-gateway--auth-rbac-and-audit)
+5. [Data Contracts — What Every API Call Looks Like](#5-data-contracts--what-every-api-call-looks-like)
+6. [Department Use Cases and Examples](#6-department-use-cases-and-examples)
+7. [Quickstart — Running Locally in 10 Minutes](#7-quickstart--running-locally-in-10-minutes)
+8. [Full Production Deployment](#8-full-production-deployment)
+9. [Monitoring and Observability](#9-monitoring-and-observability)
+10. [The gRPC API — High-Throughput Internal Services](#10-the-grpc-api--high-throughput-internal-services)
+11. [Security and Governance](#11-security-and-governance)
+12. [Extending the Platform](#12-extending-the-platform)
+13. [Repository Layout](#13-repository-layout)
+
+---
+
+## 1. System Architecture
+
+Here is the full picture of how a request travels through the platform:
+
+<img src="docs/images/routing_flow.svg" alt="Request Routing Flow" width="100%" />
+
+**Step by step:**
+
+1. A user sends a request to the **Enterprise AI Gateway** (a FastAPI web server on port 8080)
+2. The gateway **authenticates** the request using a JWT token and checks the user's **role**
+3. It checks the user's **rate limit** — if they've sent too many requests in the last minute, they get a friendly 429 error
+4. The gateway forwards the request to the **LiteLLM Proxy** (port 4000), which picks the right vLLM server
+5. LiteLLM routes to the correct **vLLM instance** based on the model alias in the request
+6. The vLLM server runs the model on GPU and streams the response back
+7. The gateway **logs an audit event** (who asked what, when, how many tokens, how long it took)
+8. The response goes back to the user
+
+The whole thing is stateless from the gateway's perspective — you can run multiple gateway instances behind a load balancer to scale horizontally.
+
+---
+
+## 2. How vLLM Works — the Core Technology
+
+vLLM is an open-source library for serving LLMs at high throughput. It is the same technology that powers many commercial AI APIs. Here is what makes it special:
+
+### PagedAttention — the Memory Trick That Makes vLLM Fast
+
+Every LLM request uses something called a **KV cache** (Key-Value cache). Think of it as the model's short-term memory for the current conversation. Without good management, this cache wastes a lot of GPU memory — fragments of unused memory pile up between requests.
+
+vLLM solves this with **PagedAttention**: it manages the KV cache the same way an operating system manages RAM — in fixed-size pages that can be allocated, shared and freed dynamically. This means:
+
+- **GPU memory is never wasted** on reserved-but-unused cache space
+- **Multiple requests share cache pages** when they have identical prompt prefixes (common with system prompts)
+- **Throughput increases 2–24×** compared to naive serving
+
+### Continuous Batching
+
+A traditional API server processes one request at a time. vLLM uses **continuous batching**: while it is in the middle of generating tokens for Request A, it starts processing Request B in the same forward pass. New requests are slotted in dynamically without waiting for the current batch to finish.
+
+For an enterprise platform with dozens of concurrent users, this is the difference between acceptable latency and unacceptable latency.
+
+### OpenAI-Compatible API
+
+vLLM exposes the **exact same HTTP API as OpenAI**. This means any code that works with `openai.ChatCompletion.create(...)` works with vLLM with no changes — just point the `base_url` at your vLLM server instead.
+
+```python
+# This works with both OpenAI and vLLM:
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://your-vllm-server:8000/v1",
+    api_key="not-needed-for-local"
+)
+
+response = client.chat.completions.create(
+    model="general",        # the alias you gave vLLM with --served-model-name
+    messages=[{"role": "user", "content": "Summarise this report..."}]
+)
+```
+
+### The Four Models This Platform Serves
+
+| Alias | Model | VRAM | Best for |
+|---|---|---|---|
+| `general` | Qwen/Qwen2.5-7B-Instruct | ~16 GB | General writing, Q&A, all departments |
+| `code` | Qwen/Qwen2.5-Coder-7B-Instruct | ~16 GB | Code review, generation, debugging |
+| `fast` | Qwen/Qwen2.5-1.5B-Instruct | ~4 GB | Quick responses, simple tasks, high volume |
+| `analysis` | mistralai/Mistral-7B-Instruct-v0.3 | ~16 GB | Long documents, detailed analysis |
+
+Each model runs in its own vLLM instance so they do not interfere with each other's memory. On a single-GPU setup you would run just one model; on a multi-GPU setup you can run all four simultaneously.
+
+---
+
+## 3. How LiteLLM Fits In — Routing and Governance
+
+LiteLLM sits between the gateway and the vLLM servers. Think of it as a **smart traffic director** for AI requests.
+
+<img src="docs/images/deployment.svg" alt="Kubernetes Deployment" width="100%" />
+
+**What LiteLLM does for you:**
+
+### Model Routing by Alias
+Your users say `model: "code"` in their request. They do not need to know the vLLM server's IP address, port or model ID. LiteLLM translates `"code"` → `http://vllm-code:8001/v1` → `Qwen/Qwen2.5-Coder-7B-Instruct`. If you migrate to a newer model next month, you change one line in `litellm/config.yaml` — no code changes.
+
+### Load Balancing
+If you run two `general` model instances (for redundancy), LiteLLM automatically distributes requests between them using a "least-busy" strategy.
+
+### Automatic Fallbacks
+If the `code` model server goes down, LiteLLM can automatically retry on `general`. Your users see a slight quality degradation but no error.
+
+### Response Caching
+LiteLLM uses Redis to cache responses. If 50 developers ask the same question (common with documentation lookups), only the first request hits the GPU — the rest are served from cache in milliseconds.
+
+### Usage Tracking
+Every request is logged to a PostgreSQL database with token counts, latency and model used. This gives you a full picture of AI usage across the enterprise — who is using it, how much it costs, which departments are heaviest users.
+
+---
+
+## 4. The API Gateway — Auth, RBAC and Audit
+
+The FastAPI gateway is the front door to the entire platform. It handles three things that LiteLLM and vLLM do not handle themselves:
+
+### Authentication — JWT Tokens
+
+Every request must include a **JSON Web Token (JWT)** in the `Authorization: Bearer <token>` header. Getting a token is simple:
+
+```bash
+curl -X POST http://localhost:8080/v1/auth/token \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "alice",
+    "password": "enterprise123",
+    "role": "developer",
+    "department": "engineering"
+  }'
+```
+
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "token_type": "bearer",
+  "expires_in": 28800,
+  "role": "developer",
+  "allowed_models": ["code", "general", "fast"]
+}
+```
+
+The token lasts 8 hours — long enough for a working day, short enough that a leaked token does not cause lasting damage.
+
+### RBAC — Role-Based Access Control
+
+Each role has pre-defined limits built into the gateway:
+
+| Role | Requests/min | Max tokens | Allowed models |
+|---|---|---|---|
+| `developer` | 60 | 4,096 | code, general, fast |
+| `engineer` | 60 | 4,096 | code, general, fast |
+| `executive` | 20 | 8,192 | analysis, general |
+| `hr` | 30 | 4,096 | general, fast |
+| `maintenance` | 30 | 4,096 | general, fast |
+| `logistics` | 30 | 4,096 | general, fast |
+| `admin` | 200 | 8,192 | all models |
+
+If a user asks for a model they're not allowed to use, they get a clear error message explaining which models are available to their role.
+
+### Audit Logging
+
+Every request is logged as a structured JSON event:
+
+```json
+{
+  "event_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "timestamp": "2024-11-07T14:32:11.432Z",
+  "user_id": "alice-001",
+  "username": "alice",
+  "role": "developer",
+  "department": "engineering",
+  "model_requested": "code",
+  "model_served": "Qwen/Qwen2.5-Coder-7B-Instruct",
+  "prompt_tokens": 142,
+  "completion_tokens": 387,
+  "latency_ms": 1240,
+  "status_code": 200,
+  "error_message": null
+}
+```
+
+This audit log feeds into your SIEM, compliance system or simply lets you answer the question: *"Who asked the AI what, and when?"*
+
+---
+
+## 5. Data Contracts — What Every API Call Looks Like
+
+A **data contract** is a formal agreement about the shape of data flowing between services. In this platform, all contracts are defined as [Pydantic](https://docs.pydantic.dev/) models in `contracts/schemas.py`. Every field has a type, a validation rule, and a description.
+
+### Sending a Chat Request
+
+```python
+import requests
+
+# 1. Get a token
+token_resp = requests.post("http://localhost:8080/v1/auth/token", json={
+    "username": "alice",
+    "password": "enterprise123",
+    "role": "developer",
+    "department": "engineering"
+})
+token = token_resp.json()["access_token"]
+
+# 2. Send a chat request
+response = requests.post(
+    "http://localhost:8080/v1/chat",
+    headers={"Authorization": f"Bearer {token}"},
+    json={
+        "model": "code",
+        "messages": [
+            {"role": "system", "content": "You are a senior code reviewer."},
+            {"role": "user",   "content": "Review this Python function for bugs..."}
+        ],
+        "max_tokens": 512,
+        "temperature": 0.3
+    }
+)
+print(response.json())
+```
+
+### The Response Shape
+
+```json
+{
+  "id": "chatcmpl-abc123",
+  "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+  "content": "I found 2 issues in your function...",
+  "usage": {
+    "prompt_tokens": 142,
+    "completion_tokens": 387,
+    "total_tokens": 529
+  },
+  "latency_ms": 1240.3,
+  "served_by": "vllm-code:8001"
+}
+```
+
+The `served_by` field tells you exactly which vLLM instance handled the request — useful for debugging latency spikes.
+
+---
+
+## 6. Department Use Cases and Examples
+
+Each department has a ready-to-run example script in the `examples/` directory.
+
+### 👨‍💻 Developers — `examples/code_review.py`
+
+```python
+# Review a Python function
+review = review_code(
+    token,
+    code_snippet="""
+def calculate_discount(price, discount_pct):
+    return price - discount_pct / 100
+""",
+    language="python"
+)
+# → "Line 2: Incorrect formula. This calculates price − 0.01×pct, not
+#    a percentage discount. Correct: price * (1 − discount_pct / 100)"
+```
+
+**Other developer use cases:**
+- Generate pytest unit tests from a function signature
+- Explain a cryptic error message in plain English
+- Write a NumPy docstring for an undocumented function
+- Review a SQL query for N+1 problems
+
+### 🔧 Engineers — `examples/code_review.py`
+
+Same script as developers, but engineers also use `general` for architecture Q&A:
+- "What are the trade-offs between Kafka and RabbitMQ for our event pipeline?"
+- "Design a database schema for a multi-tenant SaaS application"
+- "Explain the CAP theorem to a junior engineer"
+
+### 📊 Executives — `examples/executive_briefing.py`
+
+```python
+# Translate engineer-speak to business language
+business_version = translate_technical_to_business(
+    token,
+    technical_explanation="""
+We refactored the monolith into microservices with Kubernetes orchestration,
+implemented circuit breakers using Hystrix, and migrated state to CRDTs
+for eventual consistency in our distributed cache layer.
+"""
+)
+# → "We rebuilt our core software into smaller, independent pieces that can
+#    each be updated and scaled without affecting the others. We also added
+#    automatic error recovery so that if one part of the system has a problem,
+#    the rest keep working. This makes the system more reliable and cheaper
+#    to run as the company grows."
+```
+
+**Other executive use cases:**
+- Summarise a 40-page engineering report into 5 board-ready bullets
+- Generate a quarterly AI platform usage report
+- Draft a strategic rationale for an infrastructure investment
+
+### 👥 HR — `examples/hr_assistant.py`
+
+```python
+# Generate a job description
+jd = generate_job_description(
+    token,
+    job_title="Senior Machine Learning Engineer",
+    department="AI Platform",
+    requirements_list=["Python", "PyTorch", "LLM fine-tuning", "Kubernetes"]
+)
+# → Full 300-word job description with responsibilities, requirements,
+#    nice-to-haves, and company culture section
+```
+
+**Other HR use cases:**
+- Draft a remote work policy update
+- Create behavioural interview questions for a specific role
+- Write a 30-60-90 day onboarding plan
+- Summarise a stack of performance review notes
+
+### 🛠️ Maintenance & Operations — `examples/maintenance_ops.py`
+
+```python
+# Analyse an incident
+report = analyze_incident(
+    token,
+    incident_description="Primary database offline for 23 minutes due to full /var/log partition",
+    system_name="PostgreSQL primary (db-prod-01)"
+)
+# → Structured post-incident report with root cause, timeline,
+#    remediation steps, and action items
+```
+
+**Other maintenance use cases:**
+- Generate a runbook for restarting a service cluster
+- Get step-by-step troubleshooting for equipment symptoms
+- Write a shift handover report
+- Classify and prioritise a backlog of maintenance tickets
+
+### 🚚 Logistics — `examples/logistics_ops.py`
+
+```python
+# Draft a supplier escalation email
+email = draft_supplier_email(
+    token,
+    supplier_name="FastParts Ltd",
+    issue_description="Third consecutive missed delivery window for critical components",
+    urgency="high"
+)
+# → Professional escalation email with tone calibrated to urgency level
+```
+
+**Other logistics use cases:**
+- Analyse the downstream impact of a shipment delay
+- Summarise customs documentation key points
+- Generate a weekly exception report from raw data
+- Classify incoming shipment status updates by priority
+
+---
+
+## 7. Quickstart — Running Locally in 10 Minutes
+
+### What you need
+
+- Docker and Docker Compose installed
+- For the full GPU stack: an NVIDIA GPU with ≥ 16 GB VRAM and the NVIDIA Container Toolkit
+- For a CPU-only demo: just Docker (uses dev override, no model downloads)
+
+### Step 1 — Copy and fill in the environment file
+
+```bash
+git clone https://github.com/manuelbomi/Enterprise-vLLM-AI-Platform.git
+cd Enterprise-vLLM-AI-Platform
+cp .env.example .env
+```
+
+Open `.env` and change at minimum:
+- `JWT_SECRET_KEY` — any long random string (e.g. `openssl rand -hex 32`)
+- `HUGGING_FACE_HUB_TOKEN` — your HuggingFace token (free, needed to download models)
+
+### Step 2 — Start the dev stack (no GPU required)
+
+```bash
+# Dev mode: only gateway, LiteLLM proxy, Redis, Postgres, and the frontend.
+# The vLLM model servers are not started (no GPU needed for the demo UI).
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+```
+
+### Step 3 — Open the web UI
+
+Go to **http://localhost** in your browser. You'll see the Enterprise AI Platform dashboard.
+
+Select a role, pick a quick prompt and hit Send. The UI demo mode simulates responses locally — no GPU needed to explore the interface.
+
+### Step 4 — Get an API token and test the gateway
+
+```bash
+# Get a token
+curl -s -X POST http://localhost:8080/v1/auth/token \
+  -H "Content-Type: application/json" \
+  -d '{"username":"demo","password":"enterprise123","role":"developer","department":"engineering"}' \
+  | python -m json.tool
+
+# Check platform health
+curl http://localhost:8080/health
+```
+
+### Step 5 — Start the full GPU stack
+
+If you have a GPU, start the vLLM model servers:
+
+```bash
+docker compose up -d
+```
+
+The first start downloads model weights from HuggingFace (~15 GB per 7B model). This takes 10–30 minutes depending on your internet connection. Subsequent starts are fast because the weights are cached in a Docker volume.
+
+Watch the startup:
+```bash
+docker compose logs -f vllm-general
+# Wait for: "Application startup complete" in the logs
+```
+
+Then run a live inference test:
+```bash
+export TOKEN=$(curl -s -X POST http://localhost:8080/v1/auth/token \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"enterprise123","role":"developer","department":"engineering"}' \
+  | python -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+
+curl -s -X POST http://localhost:8080/v1/chat \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "code",
+    "messages": [{"role":"user","content":"Write a Python function that checks if a string is a palindrome."}],
+    "max_tokens": 256
+  }' | python -m json.tool
+```
+
+---
+
+## 8. Full Production Deployment
+
+See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the complete guide. Here is the summary.
+
+### Docker Compose (single server, development or small teams)
+
+```bash
+docker compose up -d
+```
+
+All services run on one machine. Good for teams up to ~50 concurrent users.
+
+### Kubernetes (recommended for production)
+
+```bash
+# 1. Create namespace
+kubectl create namespace enterprise-ai
+
+# 2. Create secrets
+kubectl create secret generic ai-platform-secrets \
+  --from-env-file=.env \
+  -n enterprise-ai
+
+# 3. Apply GPU node label to your GPU nodes
+kubectl label node <your-gpu-node> workload=gpu
+
+# 4. Deploy
+kubectl apply -f k8s/ -n enterprise-ai
+
+# 5. Check status
+kubectl get pods -n enterprise-ai
+```
+
+### Hardware sizing guide
+
+| Team size | Concurrent users | Recommended setup |
+|---|---|---|
+| Small team (< 20) | 1–5 | 1× A10G (24 GB) running `general` + `fast` |
+| Mid-size (20–100) | 5–20 | 2× A100 (40 GB) running all 4 models |
+| Large enterprise (100+) | 20–100+ | 4× A100 or H100, Kubernetes with HPA |
+
+### Single-GPU quick-start
+
+If you only have one GPU, run just the `fast` model (1.5B, fits in 4 GB VRAM):
+
+```bash
+bash vllm/start_server.sh Qwen/Qwen2.5-1.5B-Instruct 8000 fast
+```
+
+Then update `litellm/config.yaml` to point all model aliases at this single server.
+
+---
+
+## 9. Monitoring and Observability
+
+### Prometheus + Grafana
+
+The platform ships with Prometheus scraping metrics from every component and Grafana for dashboards.
+
+Access Grafana at **http://localhost:3000** (default password in `.env`).
+
+**Key metrics to watch:**
+
+| Metric | What it means | Alert threshold |
+|---|---|---|
+| `http_requests_total{status=~"5.."}` | Error rate | > 5% over 5 min |
+| `http_request_duration_seconds{quantile="0.95"}` | P95 latency | > 10 seconds |
+| `gpu_memory_used_bytes` | GPU memory pressure | > 90% |
+| `litellm_requests_total` | Total LLM requests | — |
+| `rate_limit_rejections_total` | Users hitting limits | > 100/min |
+
+### Audit Log
+
+Every inference request is appended to `audit.log` as a JSON line. Query it with standard tools:
+
+```bash
+# How many requests today?
+grep "2024-11-07" audit.log | wc -l
+
+# Which department used the most tokens this week?
+cat audit.log | python -c "
+import sys, json, collections
+dept = collections.Counter()
+for line in sys.stdin:
+    r = json.loads(line)
+    dept[r['department']] += r['completion_tokens']
+for d, t in dept.most_common(): print(f'{d}: {t:,} tokens')
+"
+
+# Any errors in the last hour?
+cat audit.log | python -c "
+import sys, json
+for line in sys.stdin:
+    r = json.loads(line)
+    if r.get('error_message'): print(json.dumps(r, indent=2))
+"
+```
+
+---
+
+## 10. The gRPC API — High-Throughput Internal Services
+
+The platform also exposes a **gRPC endpoint** (port 50051) for high-throughput, low-latency internal service-to-service calls.
+
+**When to use gRPC instead of REST:**
+- You are building a backend service that calls the AI platform thousands of times per minute
+- You need streaming responses with very low overhead
+- You are working in a service mesh (Istio, Linkerd) that natively handles gRPC
+
+**Example Python gRPC client:**
+
+```python
+# Install: pip install grpcio grpcio-tools
+# Generate client code first (see grpc/inference.proto):
+# python -m grpc_tools.protoc -I./grpc --python_out=./grpc --grpc_python_out=./grpc ./grpc/inference.proto
+
+import grpc
+import grpc.inference_pb2 as pb2
+import grpc.inference_pb2_grpc as pb2_grpc
+
+channel = grpc.insecure_channel('localhost:50051')
+stub    = pb2_grpc.InferenceServiceStub(channel)
+
+request = pb2.ChatRequest(
+    request_id="req-001",
+    user_id="alice-001",
+    role="developer",
+    model="code",
+    messages=[pb2.Message(role="user", content="Explain async/await in Python")],
+    max_tokens=256,
+    temperature=0.7,
+)
+
+response = stub.Chat(request)
+print(response.content)
+```
+
+---
+
+## 11. Security and Governance
+
+### Checklist for Production
+
+- [ ] Change `JWT_SECRET_KEY` to a random 64-character string — `openssl rand -hex 32`
+- [ ] Change `LITELLM_MASTER_KEY` and `GF_SECURITY_ADMIN_PASSWORD` from defaults
+- [ ] Enable TLS on the gateway (put it behind nginx or a cloud load balancer with HTTPS)
+- [ ] Restrict `CORS_ORIGINS` to your internal domain only (e.g. `https://ai.yourcompany.com`)
+- [ ] Put the vLLM servers on a private network — they should not be directly accessible
+- [ ] Replace the demo password check in `gateway/main.py` with your real identity provider (LDAP, Okta, Azure AD)
+- [ ] Set up network policies in Kubernetes so only the gateway can reach LiteLLM and only LiteLLM can reach vLLM
+- [ ] Review the audit log regularly — look for unusual usage patterns
+- [ ] Configure the Prometheus alert rules in `monitoring/alerts.yml` and wire them to PagerDuty or Slack
+
+### Why Open-Weight Models Are Safer for Enterprise
+
+When you send a request to OpenAI, your data travels to their servers, is processed there, and their data-handling policies apply. For many enterprise use cases this is fine, but for data that includes:
+
+- **PII** (names, emails, national ID numbers)
+- **PHI** (medical records, diagnoses)
+- **Financial data** (salaries, revenue, M&A discussions)
+- **Intellectual property** (source code, product roadmaps)
+
+...you may not want that data leaving your infrastructure at all. With vLLM serving models on your own servers, **the data never leaves your network**.
+
+---
+
+## 12. Extending the Platform
+
+### Adding a New Model
+
+1. Add the model to `vllm/model_registry.yaml`
+2. Add a new entry to `litellm/config.yaml` under `model_list`
+3. Add a new vLLM service to `docker-compose.yml`
+4. Update the allowed models for relevant roles in `gateway/auth.py`
+5. Run `docker compose up -d --build`
+
+### Adding a New Department Role
+
+1. Add the role to `USER_ROLES` in `gateway/auth.py` with its rate limits and allowed models
+2. Add a role button to `frontend/index.html`
+3. Add example prompts for the new role in the `ROLES` JavaScript object in `frontend/index.html`
+4. Create `examples/<department>_ops.py` following the pattern of existing examples
+
+### Switching to a Larger Model
+
+Replace `Qwen/Qwen2.5-7B-Instruct` with `Qwen/Qwen2.5-72B-Instruct` in `docker-compose.yml` and `vllm/model_registry.yaml`. You will need a GPU with ≥ 80 GB VRAM (or run with `--tensor-parallel-size 4` across four 24 GB GPUs).
+
+---
+
+## 13. Repository Layout
+
+```
+Enterprise-vLLM-AI-Platform/
+│
+├── gateway/                   ← FastAPI web service (the front door)
+│   ├── main.py                  ← API endpoints: /v1/chat, /v1/auth/token, /health
+│   ├── auth.py                  ← JWT authentication and role-based access control
+│   ├── rate_limiter.py          ← Per-user, per-role request rate limiting
+│   ├── audit.py                 ← Structured JSON audit logging
+│   └── Dockerfile
+│
+├── contracts/                 ← Pydantic data contracts (request/response shapes)
+│   └── schemas.py               ← ChatRequest, ChatResponse, TokenRequest, etc.
+│
+├── litellm/                   ← LiteLLM routing proxy configuration
+│   └── config.yaml              ← Model aliases, backends, fallbacks, caching
+│
+├── vllm/                      ← vLLM serving configuration and scripts
+│   ├── model_registry.yaml      ← Catalog of all served models with hardware requirements
+│   └── start_server.sh          ← Script to start any vLLM instance
+│
+├── grpc/                      ← gRPC inference API (for high-throughput internal use)
+│   ├── inference.proto          ← Service definition (source of truth for all clients)
+│   ├── server.py                ← gRPC server implementation
+│   └── Dockerfile
+│
+├── examples/                  ← One script per department showing real use cases
+│   ├── hr_assistant.py
+│   ├── code_review.py
+│   ├── executive_briefing.py
+│   ├── maintenance_ops.py
+│   └── logistics_ops.py
+│
+├── monitoring/                ← Prometheus + alerting configuration
+│   ├── prometheus.yml
+│   └── alerts.yml
+│
+├── frontend/                  ← Web dashboard (served by nginx)
+│   └── index.html               ← Role-aware chat UI with live metrics panel
+│
+├── tests/                     ← Unit tests
+│   ├── test_schemas.py          ← Data contract validation tests
+│   └── test_auth.py             ← Authentication and RBAC tests
+│
+├── docs/
+│   ├── images/                  ← Architecture diagrams (SVG, render on GitHub)
+│   │   ├── architecture.svg
+│   │   ├── routing_flow.svg
+│   │   ├── user_roles.svg
+│   │   └── deployment.svg
+│   ├── DEPLOYMENT.md            ← Full production deployment guide
+│   └── API_REFERENCE.md         ← Complete API reference with examples
+│
+├── docker-compose.yml         ← Full production stack (all services)
+├── docker-compose.dev.yml     ← Lightweight dev stack (no GPU required)
+├── .env.example               ← All environment variables documented
+└── .gitignore
+```
+
+---
+
+## Why vLLM for Enterprise?
+
+| Requirement | How This Platform Meets It |
+|---|---|
+| **Data stays on-prem** | All models run on your own GPUs; nothing goes to a third party |
+| **Multiple departments, one platform** | RBAC ensures each role gets the right model and limits |
+| **Cost predictability** | GPU costs are fixed; no per-token billing surprises |
+| **High throughput** | vLLM's PagedAttention + continuous batching handles dozens of concurrent users |
+| **Governance and audit** | Every request is logged with who, what, when and how many tokens |
+| **Standard APIs** | OpenAI-compatible REST + gRPC; drop-in replacement for existing code |
+| **Operational visibility** | Prometheus metrics + Grafana dashboards out of the box |
+| **Extensibility** | Add new models, roles, or departments by editing config files |

@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <filter id="sh" x="-5%" y="-5%" width="115%" height="115%">
+      <feDropShadow dx="2" dy="2" stdDeviation="3" flood-color="#00000020"/>
+    </filter>
+    <marker id="arr" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0,10 3.5,0 7" fill="#555"/>
+    </marker>
+    <marker id="arr-red" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0,10 3.5,0 7" fill="#E74C3C"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="960" height="520" fill="#F8F9FA"/>
+
+  <!-- Title -->
+  <text x="480" y="30" text-anchor="middle" font-size="17" font-weight="bold" fill="#2C3E50">Request Routing Flow</text>
+  <text x="480" y="48" text-anchor="middle" font-size="11" fill="#7F8C8D">How a single AI request travels through the Enterprise vLLM Platform</text>
+  <line x1="40" y1="56" x2="920" y2="56" stroke="#BDC3C7" stroke-width="1"/>
+
+  <!-- Step circles (numbered badges above each box) -->
+  <!-- Step 1 circle -->
+  <circle cx="78" cy="95" r="12" fill="#4A90D9"/>
+  <text x="78" y="100" text-anchor="middle" font-size="11" font-weight="bold" fill="white">1</text>
+
+  <!-- Step 2 circle -->
+  <circle cx="234" cy="95" r="12" fill="#E8A838"/>
+  <text x="234" y="100" text-anchor="middle" font-size="11" font-weight="bold" fill="white">2</text>
+
+  <!-- Step 3 circle -->
+  <circle cx="400" cy="95" r="12" fill="#E67E22"/>
+  <text x="400" y="100" text-anchor="middle" font-size="11" font-weight="bold" fill="white">3</text>
+
+  <!-- Step 4 circle -->
+  <circle cx="560" cy="95" r="12" fill="#27AE60"/>
+  <text x="560" y="100" text-anchor="middle" font-size="11" font-weight="bold" fill="white">4</text>
+
+  <!-- Step 5 circle -->
+  <circle cx="720" cy="95" r="12" fill="#8E44AD"/>
+  <text x="720" y="100" text-anchor="middle" font-size="11" font-weight="bold" fill="white">5</text>
+
+  <!-- Step 6 circle -->
+  <circle cx="876" cy="95" r="12" fill="#4A90D9"/>
+  <text x="876" y="100" text-anchor="middle" font-size="11" font-weight="bold" fill="white">6</text>
+
+  <!-- ── STEP 1: User Request ── -->
+  <rect x="22" y="112" width="112" height="52" rx="8" fill="#4A90D9" filter="url(#sh)"/>
+  <text x="78" y="134" text-anchor="middle" font-size="12" font-weight="bold" fill="white">User Request</text>
+  <text x="78" y="150" text-anchor="middle" font-size="10" fill="#D6EAF8">POST /v1/chat</text>
+
+  <!-- Arrow 1→2 -->
+  <line x1="134" y1="138" x2="176" y2="138" stroke="#555" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- ── STEP 2: Auth Check (diamond) ── -->
+  <!-- diamond centered at 234,138, half-width=56 half-height=38 -->
+  <polygon points="234,100 290,138 234,176 178,138" fill="#E8A838" filter="url(#sh)"/>
+  <text x="234" y="134" text-anchor="middle" font-size="10" font-weight="bold" fill="white">Auth</text>
+  <text x="234" y="148" text-anchor="middle" font-size="10" fill="white">Check</text>
+
+  <!-- Arrow 2→3 -->
+  <line x1="290" y1="138" x2="336" y2="138" stroke="#555" stroke-width="2" marker-end="url(#arr)"/>
+  <!-- "PASS" label -->
+  <text x="313" y="130" text-anchor="middle" font-size="9" fill="#27AE60" font-weight="bold">PASS</text>
+
+  <!-- ── STEP 3: Rate Limit Check (diamond) ── -->
+  <polygon points="400,100 456,138 400,176 344,138" fill="#E67E22" filter="url(#sh)"/>
+  <text x="400" y="134" text-anchor="middle" font-size="10" font-weight="bold" fill="white">Rate</text>
+  <text x="400" y="148" text-anchor="middle" font-size="10" fill="white">Limit</text>
+
+  <!-- Arrow 3→4 -->
+  <line x1="456" y1="138" x2="494" y2="138" stroke="#555" stroke-width="2" marker-end="url(#arr)"/>
+  <!-- "OK" label -->
+  <text x="475" y="130" text-anchor="middle" font-size="9" fill="#27AE60" font-weight="bold">OK</text>
+
+  <!-- ── STEP 4: LiteLLM Router ── -->
+  <rect x="494" y="112" width="132" height="52" rx="8" fill="#27AE60" filter="url(#sh)"/>
+  <text x="560" y="132" text-anchor="middle" font-size="12" font-weight="bold" fill="white">LiteLLM Router</text>
+  <text x="560" y="148" text-anchor="middle" font-size="9" fill="#D5F5E3">Selects model alias</text>
+  <text x="560" y="160" text-anchor="middle" font-size="9" fill="#A9DFBF">general / code / fast</text>
+
+  <!-- Arrow 4→5 -->
+  <line x1="626" y1="138" x2="664" y2="138" stroke="#555" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- ── STEP 5: vLLM Server ── -->
+  <rect x="664" y="112" width="112" height="52" rx="8" fill="#8E44AD" filter="url(#sh)"/>
+  <text x="720" y="134" text-anchor="middle" font-size="12" font-weight="bold" fill="white">vLLM Server</text>
+  <text x="720" y="150" text-anchor="middle" font-size="10" fill="#D7BDE2">GPU Inference</text>
+
+  <!-- Arrow 5→6 -->
+  <line x1="776" y1="138" x2="820" y2="138" stroke="#555" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- ── STEP 6: Response ── -->
+  <rect x="820" y="112" width="112" height="52" rx="8" fill="#4A90D9" filter="url(#sh)"/>
+  <text x="876" y="134" text-anchor="middle" font-size="12" font-weight="bold" fill="white">Response</text>
+  <text x="876" y="150" text-anchor="middle" font-size="10" fill="#D6EAF8">JSON payload</text>
+
+  <!-- ══════════════════════════════════════
+       ERROR BRANCHES (downward)
+       ══════════════════════════════════════ -->
+
+  <!-- Auth fail branch (from diamond step 2, downward) -->
+  <line x1="234" y1="176" x2="234" y2="232" stroke="#E74C3C" stroke-width="2" marker-end="url(#arr-red)" stroke-dasharray="5,3"/>
+  <rect x="166" y="232" width="136" height="44" rx="6" fill="#E74C3C" filter="url(#sh)"/>
+  <text x="234" y="251" text-anchor="middle" font-size="11" font-weight="bold" fill="white">401 Unauthorized</text>
+  <text x="234" y="267" text-anchor="middle" font-size="10" fill="#FADBD8">Invalid / missing token</text>
+
+  <!-- Rate limit fail branch (from diamond step 3, downward) -->
+  <line x1="400" y1="176" x2="400" y2="232" stroke="#E74C3C" stroke-width="2" marker-end="url(#arr-red)" stroke-dasharray="5,3"/>
+  <rect x="332" y="232" width="136" height="44" rx="6" fill="#C0392B" filter="url(#sh)"/>
+  <text x="400" y="251" text-anchor="middle" font-size="11" font-weight="bold" fill="white">429 Too Many Req.</text>
+  <text x="400" y="267" text-anchor="middle" font-size="10" fill="#FADBD8">Quota exceeded</text>
+
+  <!-- "FAIL" labels -->
+  <text x="210" y="210" font-size="9" fill="#E74C3C" font-weight="bold">FAIL</text>
+  <text x="376" y="210" font-size="9" fill="#E74C3C" font-weight="bold">FAIL</text>
+
+  <!-- ══════════════════════════════════════
+       STEP 7: Audit Log (below vLLM)
+       ══════════════════════════════════════ -->
+  <circle cx="720" cy="310" r="12" fill="#E74C3C"/>
+  <text x="720" y="315" text-anchor="middle" font-size="11" font-weight="bold" fill="white">7</text>
+  <line x1="720" y1="164" x2="720" y2="296" stroke="#E74C3C" stroke-width="2" marker-end="url(#arr-red)" stroke-dasharray="4,2"/>
+  <rect x="654" y="322" width="132" height="52" rx="8" fill="#E74C3C" filter="url(#sh)"/>
+  <text x="720" y="344" text-anchor="middle" font-size="12" font-weight="bold" fill="white">Audit Log</text>
+  <text x="720" y="360" text-anchor="middle" font-size="10" fill="#FADBD8">user · model · tokens · ms</text>
+
+  <!-- ══════════════════════════════════════
+       LEGEND / KEY
+       ══════════════════════════════════════ -->
+  <rect x="22" y="400" width="916" height="100" rx="8" fill="#ECF0F1" stroke="#BDC3C7"/>
+  <text x="40" y="422" font-size="11" font-weight="bold" fill="#2C3E50">What each step does:</text>
+
+  <text x="40" y="442" font-size="10" fill="#2C3E50">① User sends a POST /v1/chat request with a JWT token and a prompt.</text>
+  <text x="40" y="458" font-size="10" fill="#2C3E50">② Gateway validates the JWT. If invalid → 401. If valid → extract role (developer, hr, etc.).</text>
+  <text x="40" y="474" font-size="10" fill="#2C3E50">③ Gateway checks the per-role rate limit (e.g. HR gets 30 req/min). Exceeded → 429.</text>
+  <text x="480" y="442" font-size="10" fill="#2C3E50">④ LiteLLM picks the right model (e.g. developer → code, HR → general).</text>
+  <text x="480" y="458" font-size="10" fill="#2C3E50">⑤ vLLM runs inference on GPU using PagedAttention for memory efficiency.</text>
+  <text x="480" y="474" font-size="10" fill="#2C3E50">⑥ JSON response returned to the user. ⑦ Every request written to Audit Log.</text>
+</svg>

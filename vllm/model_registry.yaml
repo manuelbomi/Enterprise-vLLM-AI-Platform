@@ -1,0 +1,263 @@
+# =============================================================================
+# Enterprise vLLM Model Registry
+# =============================================================================
+#
+# PURPOSE
+# -------
+# This file is the single source of truth for every AI model the platform
+# serves. When you add a new model, you add it here first. The gateway,
+# LiteLLM config, and docker-compose all reference this catalog.
+#
+# HOW TO ADD A NEW MODEL
+# ----------------------
+# 1. Find the model on HuggingFace (https://huggingface.co/models).
+# 2. Note the full model ID (e.g. "meta-llama/Meta-Llama-3.1-8B-Instruct").
+# 3. Calculate VRAM: model_size_in_billions × 2 bytes (BF16) × 1.2 (overhead)
+#    Example: 8B model → 8 × 2 × 1.2 = ~19 GB minimum VRAM.
+# 4. Choose a short alias that describes the use case (e.g. "legal", "vision").
+# 5. Pick a port: continue the sequence (8004, 8005, ...).
+# 6. Add the model block below, following the exact same structure.
+# 7. Add the model to litellm/config.yaml and docker-compose.yml.
+#
+# VRAM QUICK REFERENCE
+# --------------------
+# 1.5B  model @ BF16 ≈  3 GB   → consumer GPU (RTX 3060 12GB) is fine
+# 7B    model @ BF16 ≈ 17 GB   → RTX 3090/4090 (24GB) or A10G (24GB)
+# 13B   model @ BF16 ≈ 30 GB   → A100 40GB or two 24GB GPUs (tensor parallel)
+# 70B   model @ BF16 ≈ 140 GB  → 8× A100 80GB or 4× H100 80GB
+# INT4 quantisation roughly halves these figures.
+# =============================================================================
+
+# Platform metadata — not used at runtime, documents the registry version
+registry:
+  version: "1.0.0"
+  last_updated: "2024-12-01"
+  maintainer: "AI Platform Team"
+  # Port allocation scheme: vllm services use 8000–8099
+  port_range_start: 8000
+
+# =============================================================================
+# MODELS
+# =============================================================================
+models:
+
+  # ---------------------------------------------------------------------------
+  # MODEL 1: General-Purpose Assistant
+  # Served at: http://vllm-general:8000
+  # Best for: Any department that does not need specialised code or analysis
+  # ---------------------------------------------------------------------------
+  - name: "Qwen2.5-7B-Instruct"
+    # alias is what clients send in the "model" field of their API request.
+    # Keep it short and descriptive. This is the value LiteLLM routes on.
+    alias: "general"
+
+    # Full HuggingFace model ID. vLLM downloads from here on first start.
+    # Pin to a specific revision commit in production for reproducibility.
+    hf_model_id: "Qwen/Qwen2.5-7B-Instruct"
+
+    description: >
+      A well-rounded 7-billion-parameter instruction-following model from Alibaba.
+      Handles conversation, summarisation, translation, drafting and simple
+      reasoning well. The right default choice when no specialised model is needed.
+
+    # What tasks this model handles well (used in documentation and routing hints)
+    use_cases:
+      - "General question answering"
+      - "Document summarisation"
+      - "Email and report drafting"
+      - "Policy and procedure lookup"
+      - "Meeting notes and action items"
+      - "Translation between common languages"
+      - "HR policy drafting"
+      - "Logistics shipment summaries"
+
+    # Which user roles this model is recommended for (see gateway/auth.py for
+    # the full list of roles). Any role can still call any model — these are
+    # recommendations surfaced in the UI.
+    recommended_roles:
+      - executive
+      - hr
+      - logistics
+      - maintenance
+      - engineer
+
+    # Port this model's vLLM instance listens on inside the Docker network
+    port: 8000
+
+    hardware:
+      # Absolute minimum to load the model (will OOM on longer sequences)
+      min_vram_gb: 16
+      # Recommended for comfortable production serving with reasonable batch sizes
+      recommended_vram_gb: 24
+      # BF16 is preferred over FP16 for numerical stability on Ampere+ GPUs
+      supports_bf16: true
+      # Number of GPUs to split the model across. 1 = single GPU.
+      # Increase to 2 or 4 if you have multi-GPU nodes and want lower latency.
+      tensor_parallel_size: 1
+
+    serving:
+      # Maximum combined input + output tokens per request.
+      # Longer = more memory per request = fewer concurrent users.
+      # 8192 handles most enterprise documents without hitting the limit.
+      max_model_len: 8192
+      # Fraction of GPU VRAM reserved for the KV cache (token storage).
+      # 0.90 leaves 10% headroom for model weights overhead.
+      gpu_memory_utilization: 0.90
+      # Maximum number of requests being processed simultaneously.
+      # vLLM's continuous batching means this is a soft limit, not a hard queue.
+      max_num_seqs: 64
+
+    notes: >
+      Qwen2.5 uses a custom chat template. vLLM handles this automatically.
+      The model supports system prompts; always set a role-appropriate system
+      prompt at the gateway layer rather than leaving it blank.
+
+  # ---------------------------------------------------------------------------
+  # MODEL 2: Code and Technical Tasks
+  # Served at: http://vllm-code:8001
+  # Best for: Software engineers, DevOps, data engineers
+  # ---------------------------------------------------------------------------
+  - name: "Qwen2.5-Coder-7B-Instruct"
+    alias: "code"
+    hf_model_id: "Qwen/Qwen2.5-Coder-7B-Instruct"
+
+    description: >
+      A code-specialised 7B model fine-tuned on 5.5 trillion tokens of code.
+      Significantly outperforms the general model on programming tasks:
+      code generation, debugging, refactoring, SQL, and shell scripting.
+
+    use_cases:
+      - "Code generation in Python, Java, Go, TypeScript, SQL"
+      - "Code review and bug detection"
+      - "Automated test generation"
+      - "Infrastructure-as-code (Terraform, Helm, Kubernetes YAML)"
+      - "Database query optimisation"
+      - "Shell script writing and debugging"
+      - "API documentation generation"
+      - "Legacy code explanation"
+
+    recommended_roles:
+      - developer
+      - engineer
+
+    port: 8001
+
+    hardware:
+      min_vram_gb: 16
+      recommended_vram_gb: 24
+      supports_bf16: true
+      tensor_parallel_size: 1
+
+    serving:
+      # Coders often work with longer files; 16384 handles most source files
+      max_model_len: 16384
+      gpu_memory_utilization: 0.90
+      max_num_seqs: 32  # Lower than general because code requests are longer
+
+    notes: >
+      Trained specifically on code — do not route non-code requests here.
+      Supports Fill-in-the-Middle (FIM) for IDE autocomplete use cases.
+      If you are building a VS Code / JetBrains plugin, consider the base
+      (non-instruct) variant for FIM tasks.
+
+  # ---------------------------------------------------------------------------
+  # MODEL 3: Fast / Low-Latency Model
+  # Served at: http://vllm-fast:8002
+  # Best for: High-volume simple tasks where speed matters more than quality
+  # ---------------------------------------------------------------------------
+  - name: "Qwen2.5-1.5B-Instruct"
+    alias: "fast"
+    hf_model_id: "Qwen/Qwen2.5-1.5B-Instruct"
+
+    description: >
+      A tiny 1.5-billion-parameter model optimised for speed. Responds in
+      tens of milliseconds on a modern GPU. Ideal for simple classifications,
+      short reformatting tasks, and high-volume automated pipelines where
+      calling a larger model every time would be too slow or too expensive.
+
+    use_cases:
+      - "Field classification (PII, PUBLIC, CONFIDENTIAL)"
+      - "Sentiment detection on customer messages"
+      - "Short text reformatting and normalisation"
+      - "Yes/No/Unknown decision routing"
+      - "Alert triage and priority assignment"
+      - "Ticket categorisation"
+      - "Simple extraction (dates, names, amounts from structured text)"
+
+    recommended_roles:
+      - developer
+      - maintenance
+      - logistics
+
+    port: 8002
+
+    hardware:
+      min_vram_gb: 4
+      recommended_vram_gb: 8
+      supports_bf16: true
+      tensor_parallel_size: 1
+
+    serving:
+      max_model_len: 2048  # Short tasks only — this model cannot handle long docs
+      gpu_memory_utilization: 0.85
+      # High concurrency because requests are short and fast
+      max_num_seqs: 256
+
+    notes: >
+      Quality is noticeably lower than 7B models for complex reasoning.
+      Use this model only as a first-pass filter or for clearly defined
+      classification tasks. Route to 'general' or 'analysis' if quality fails.
+      This model runs on a single A10G or even an RTX 3060 12GB.
+
+  # ---------------------------------------------------------------------------
+  # MODEL 4: Long-Document Analysis
+  # Served at: http://vllm-analysis:8003
+  # Best for: Executives reading reports, legal/compliance, procurement
+  # ---------------------------------------------------------------------------
+  - name: "Mistral-7B-Instruct-v0.3"
+    alias: "analysis"
+    hf_model_id: "mistralai/Mistral-7B-Instruct-v0.3"
+
+    description: >
+      Mistral 7B is known for strong reasoning relative to its size. The v0.3
+      instruction variant has an extended 32k-token context window, making it
+      the right choice for analysing long contracts, board reports, compliance
+      documents, and large datasets that exceed what the general model can hold.
+
+    use_cases:
+      - "Long contract and legal document analysis"
+      - "Board report and earnings call summarisation"
+      - "Compliance gap analysis"
+      - "Procurement bid evaluation"
+      - "Multi-document research synthesis"
+      - "Annual report comparison"
+      - "Audit trail analysis"
+      - "Policy conflict detection"
+
+    recommended_roles:
+      - executive
+      - hr
+      - logistics
+
+    port: 8003
+
+    hardware:
+      min_vram_gb: 16
+      recommended_vram_gb: 24
+      supports_bf16: true
+      tensor_parallel_size: 1
+
+    serving:
+      # 32768 tokens ≈ 25,000 words — handles most board reports and contracts
+      max_model_len: 32768
+      # Slightly lower utilisation to handle the larger KV cache for long contexts
+      gpu_memory_utilization: 0.85
+      # Fewer concurrent requests because each one holds more KV cache
+      max_num_seqs: 16
+
+    notes: >
+      Requires a HuggingFace token to download (gated model). Set
+      HF_TOKEN in your environment before starting. With max_model_len=32768
+      and BF16, you need at least 24GB VRAM. Consider NF4 quantisation
+      (bitsandbytes) if running on a 16GB GPU — quality impact is minor on
+      analysis tasks but throughput drops ~20%.

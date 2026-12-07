@@ -1,0 +1,459 @@
+# =============================================================================
+# Enterprise vLLM AI Platform — Production Docker Compose Stack
+# =============================================================================
+#
+# OVERVIEW
+# --------
+# This file defines the full production service stack. It starts 12 services:
+#
+#   gateway        — FastAPI authentication + routing layer (port 8080)
+#   litellm        — LiteLLM proxy: smart router and usage tracker (port 4000)
+#   vllm-general   — Qwen2.5-7B: general-purpose model (port 8000)
+#   vllm-code      — Qwen2.5-Coder-7B: developer/code tasks (port 8001)
+#   vllm-fast      — Qwen2.5-1.5B: fast/low-latency tasks (port 8002)
+#   vllm-analysis  — Mistral-7B: long-document analysis (port 8003)
+#   grpc-server    — gRPC inference server for high-throughput clients (port 50051)
+#   redis          — Rate limiting, session cache, LiteLLM cache (port 6379)
+#   postgres       — Audit log, usage metrics, user registry (port 5432)
+#   prometheus     — Metrics scraping (port 9090)
+#   grafana        — Metrics dashboard (port 3000)
+#   frontend       — Web UI served by nginx (port 80)
+#
+# PREREQUISITES
+# -------------
+#   - Docker Engine >= 24
+#   - Docker Compose >= 2.20
+#   - NVIDIA Container Toolkit installed (for vLLM GPU services)
+#   - Enough GPU VRAM (each 7B model needs ~18GB in BF16; use --quantization awq
+#     to fit in 10GB; Qwen 1.5B needs ~4GB)
+#   - Copy .env.example to .env and fill in all values
+#
+# QUICK START
+# -----------
+#   cp .env.example .env
+#   # Edit .env with your values
+#   docker compose up -d
+#
+# FOR LOCAL DEVELOPMENT (no GPU):
+#   docker compose -f docker-compose.dev.yml up -d
+#
+# KUBERNETES EQUIVALENT
+# ---------------------
+# Each service here maps to a Kubernetes Deployment + Service.
+# The GPU vLLM services need a RuntimeClass with nvidia and resource limits.
+# Redis and Postgres should use managed cloud services (ElastiCache, RDS) in prod.
+# Prometheus and Grafana can be replaced with your cloud monitoring stack.
+#
+# =============================================================================
+
+version: "3.9"
+
+networks:
+  enterprise-ai:
+    # All services communicate on this private bridge network.
+    # In Kubernetes this becomes a ClusterIP service mesh.
+    driver: bridge
+
+volumes:
+  redis_data:
+    # Persistent storage for Redis.  In production use AWS ElastiCache.
+  postgres_data:
+    # Persistent storage for PostgreSQL audit logs.  In production use RDS.
+  grafana_data:
+    # Grafana dashboard configurations and history.
+  huggingface-cache:
+    # Shared HuggingFace model cache — avoids re-downloading models on restart.
+    # In Kubernetes use a PersistentVolumeClaim with ReadWriteMany (NFS or EFS).
+
+services:
+
+  # ===========================================================================
+  # GATEWAY — FastAPI authentication and routing layer
+  # ===========================================================================
+  # This is the ONLY service exposed to end users. All AI requests flow through
+  # it. It validates JWT tokens, enforces RBAC, applies rate limits, and writes
+  # the audit log before forwarding requests to LiteLLM.
+  #
+  # Port 8080 is the entry point for:
+  #   - REST clients (Python scripts, web UI, curl)
+  #   - Load balancers (put an NGINX or ALB in front of this)
+  #
+  # In Kubernetes: Deployment + ClusterIP Service, with an Ingress in front.
+  # ===========================================================================
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    container_name: enterprise-gateway
+    ports:
+      - "8080:8080"           # Expose to the network. All client traffic enters here.
+    environment:
+      LITELLM_URL: "http://litellm:4000"   # Internal address of the LiteLLM router
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY}"   # Must match the value in .env
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      AUDIT_LOG_PATH: "/app/audit.log"
+      DATABASE_URL: "postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      REDIS_URL: "redis://redis:6379/0"
+    volumes:
+      - ./gateway:/app/gateway:ro        # Mount source for live reload in dev; remove :ro in prod
+      - ./contracts:/app/contracts:ro
+    depends_on:
+      litellm:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ===========================================================================
+  # LITELLM — Model router, proxy, and usage tracker
+  # ===========================================================================
+  # LiteLLM sits between the gateway and the vLLM backends. It provides:
+  #   - Model aliases (clients say "general"; LiteLLM knows the actual URL)
+  #   - Load balancing across multiple replicas of the same model
+  #   - Automatic failover if one vLLM instance is unhealthy
+  #   - Per-user and per-model spend tracking
+  #   - Response caching via Redis
+  #
+  # The config file at litellm/config.yaml defines all models and routing rules.
+  #
+  # Port 4000 is for internal service-to-service calls only.
+  # In Kubernetes: Deployment + ClusterIP Service (not exposed externally).
+  # ===========================================================================
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: enterprise-litellm
+    ports:
+      - "4000:4000"           # Internal only — do not expose to the internet
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--host", "0.0.0.0"]
+    environment:
+      DATABASE_URL: "postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      REDIS_URL: "redis://redis:6379/1"    # Redis DB 1 for LiteLLM (DB 0 is for gateway)
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY}"
+      STORE_MODEL_IN_DB: "True"            # Persist model config to Postgres
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/health"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+
+  # ===========================================================================
+  # VLLM-GENERAL — Qwen2.5-7B-Instruct (general purpose)
+  # ===========================================================================
+  # Used by: HR, logistics, operations, executives, and any task that doesn't
+  # require code specialisation or very long context.
+  #
+  # This is the busiest model. Run 2-4 replicas in production.
+  # Each replica needs ~18GB VRAM (1x A100 40GB or 2x A10 24GB).
+  # Use --quantization awq to fit in ~10GB VRAM at ~5% quality cost.
+  #
+  # In Kubernetes: Deployment with replicas: 2, nodeSelector: gpu: "true"
+  # ===========================================================================
+  vllm-general:
+    image: vllm/vllm-openai:latest
+    container_name: vllm-general
+    ports:
+      - "8000:8000"           # Internal only
+    runtime: nvidia            # Requires NVIDIA Container Toolkit
+    environment:
+      HUGGING_FACE_HUB_TOKEN: "${HUGGING_FACE_HUB_TOKEN}"
+      NVIDIA_VISIBLE_DEVICES: "${VLLM_GENERAL_GPU:-0}"   # Which GPU to use
+    volumes:
+      - huggingface-cache:/root/.cache/huggingface   # Shared model cache
+    command: >
+      --model Qwen/Qwen2.5-7B-Instruct
+      --served-model-name general
+      --host 0.0.0.0
+      --port 8000
+      --gpu-memory-utilization 0.85
+      --max-model-len 4096
+      --dtype bfloat16
+      --trust-remote-code
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # ===========================================================================
+  # VLLM-CODE — Qwen2.5-Coder-7B-Instruct (developer tasks)
+  # ===========================================================================
+  # Used by: Engineers, developers, tech leads.
+  # Specialised for code review, documentation, test generation and debugging.
+  # Same hardware requirements as vllm-general.
+  # ===========================================================================
+  vllm-code:
+    image: vllm/vllm-openai:latest
+    container_name: vllm-code
+    ports:
+      - "8001:8001"
+    runtime: nvidia
+    environment:
+      HUGGING_FACE_HUB_TOKEN: "${HUGGING_FACE_HUB_TOKEN}"
+      NVIDIA_VISIBLE_DEVICES: "${VLLM_CODE_GPU:-1}"
+    volumes:
+      - huggingface-cache:/root/.cache/huggingface
+    command: >
+      --model Qwen/Qwen2.5-Coder-7B-Instruct
+      --served-model-name code
+      --host 0.0.0.0
+      --port 8001
+      --gpu-memory-utilization 0.85
+      --max-model-len 8192
+      --dtype bfloat16
+      --trust-remote-code
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # ===========================================================================
+  # VLLM-FAST — Qwen2.5-1.5B-Instruct (low-latency / simple tasks)
+  # ===========================================================================
+  # Used by: Any user needing a quick, simple response (classification,
+  # short summaries, yes/no routing decisions).
+  # At 1.5B parameters this model uses ~4GB VRAM and responds in <1 second.
+  # It is ideal for high-volume, latency-sensitive workloads.
+  # ===========================================================================
+  vllm-fast:
+    image: vllm/vllm-openai:latest
+    container_name: vllm-fast
+    ports:
+      - "8002:8002"
+    runtime: nvidia
+    environment:
+      HUGGING_FACE_HUB_TOKEN: "${HUGGING_FACE_HUB_TOKEN}"
+      NVIDIA_VISIBLE_DEVICES: "${VLLM_FAST_GPU:-2}"
+    volumes:
+      - huggingface-cache:/root/.cache/huggingface
+    command: >
+      --model Qwen/Qwen2.5-1.5B-Instruct
+      --served-model-name fast
+      --host 0.0.0.0
+      --port 8002
+      --gpu-memory-utilization 0.80
+      --max-model-len 2048
+      --dtype bfloat16
+      --trust-remote-code
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # ===========================================================================
+  # VLLM-ANALYSIS — Mistral-7B-Instruct-v0.3 (long document analysis)
+  # ===========================================================================
+  # Used by: Executives, strategy teams, logistics (customs docs), legal.
+  # Mistral-7B has strong long-context reasoning and is better than Qwen
+  # for documents > 2,000 tokens (reports, contracts, competitor analysis).
+  # ===========================================================================
+  vllm-analysis:
+    image: vllm/vllm-openai:latest
+    container_name: vllm-analysis
+    ports:
+      - "8003:8003"
+    runtime: nvidia
+    environment:
+      HUGGING_FACE_HUB_TOKEN: "${HUGGING_FACE_HUB_TOKEN}"
+      NVIDIA_VISIBLE_DEVICES: "${VLLM_ANALYSIS_GPU:-3}"
+    volumes:
+      - huggingface-cache:/root/.cache/huggingface
+    command: >
+      --model mistralai/Mistral-7B-Instruct-v0.3
+      --served-model-name analysis
+      --host 0.0.0.0
+      --port 8003
+      --gpu-memory-utilization 0.85
+      --max-model-len 8192
+      --dtype bfloat16
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # ===========================================================================
+  # GRPC-SERVER — High-throughput gRPC inference server
+  # ===========================================================================
+  # Used by: Internal microservices and batch processing pipelines that need
+  # higher throughput and lower overhead than REST+JSON.
+  # gRPC uses HTTP/2 and binary Protocol Buffers, reducing per-request overhead
+  # by ~30-40% compared to REST+JSON for high-volume workloads.
+  # Port 50051 is the standard gRPC port.
+  # In Kubernetes: expose via a gRPC-aware LoadBalancer or Istio VirtualService.
+  # ===========================================================================
+  grpc-server:
+    build:
+      context: .
+      dockerfile: grpc/Dockerfile
+    container_name: enterprise-grpc
+    ports:
+      - "50051:50051"         # gRPC port — internal only, not exposed to end users
+    environment:
+      LITELLM_URL: "http://litellm:4000"
+      GRPC_PORT: "50051"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+    depends_on:
+      litellm:
+        condition: service_healthy
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+
+  # ===========================================================================
+  # REDIS — Cache, rate limiter, session store
+  # ===========================================================================
+  # Used by: gateway (rate limiting, JWT blocklist), litellm (response cache).
+  # Redis DB 0 → gateway (rate limit counters, JWT blocklist)
+  # Redis DB 1 → LiteLLM (response cache for identical prompts)
+  # In production use AWS ElastiCache for Redis (Serverless or cluster mode).
+  # ===========================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: enterprise-redis
+    ports:
+      - "6379:6379"           # Internal only. Never expose Redis to the internet.
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes  # Enable AOF persistence
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ===========================================================================
+  # POSTGRES — Audit log, user registry, usage metrics
+  # ===========================================================================
+  # Stores: every AI request (who asked, what model, when, success/fail),
+  # user accounts and roles, and LiteLLM spend tracking data.
+  # In production use AWS RDS PostgreSQL or Aurora Serverless.
+  # ===========================================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: enterprise-postgres
+    ports:
+      - "5432:5432"           # Internal only
+    environment:
+      POSTGRES_DB:       "${POSTGRES_DB:-enterprise_ai}"
+      POSTGRES_USER:     "${POSTGRES_USER:-aiplatform}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"   # Must be set in .env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aiplatform}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ===========================================================================
+  # PROMETHEUS — Metrics collection
+  # ===========================================================================
+  # Scrapes metrics from: gateway (request counts, latencies, error rates),
+  # vLLM instances (token throughput, queue depth, GPU utilisation).
+  # In production replace with your cloud monitoring stack (Datadog, CloudWatch).
+  # ===========================================================================
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: enterprise-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"    # Keep 30 days of metrics
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+
+  # ===========================================================================
+  # GRAFANA — Metrics dashboard
+  # ===========================================================================
+  # Pre-built dashboards for: request volume by department, model latency
+  # percentiles, GPU utilisation, cost per department, error rates.
+  # Default login: admin / <GF_SECURITY_ADMIN_PASSWORD from .env>
+  # In production replace with your cloud monitoring dashboard.
+  # ===========================================================================
+  grafana:
+    image: grafana/grafana:latest
+    container_name: enterprise-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GF_SECURITY_ADMIN_PASSWORD:-changeme}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - enterprise-ai
+    restart: unless-stopped
+
+  # ===========================================================================
+  # FRONTEND — Web UI (nginx)
+  # ===========================================================================
+  # Serves the static HTML/JS/CSS dashboard on port 80.
+  # The UI lets users from any department log in and start chatting with the
+  # AI without writing any code.
+  # In production: put a TLS-terminating load balancer (ALB, Cloudflare) in front.
+  # ===========================================================================
+  frontend:
+    image: nginx:alpine
+    container_name: enterprise-frontend
+    ports:
+      - "80:80"               # HTTP. Add a TLS certificate for production.
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    depends_on:
+      - gateway
+    networks:
+      - enterprise-ai
+    restart: unless-stopped

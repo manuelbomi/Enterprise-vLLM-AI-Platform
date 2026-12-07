@@ -1,0 +1,111 @@
+# =============================================================================
+# Enterprise vLLM AI Platform — Development Override
+# =============================================================================
+#
+# PURPOSE
+# -------
+# This file is for LOCAL DEVELOPMENT without a GPU.
+# It overrides docker-compose.yml to:
+#   - Remove all four vLLM GPU services (no CUDA needed)
+#   - Remove grpc-server (optional during development)
+#   - Remove prometheus and grafana (optional during development)
+#   - Set LiteLLM to use mock responses so your code runs without real models
+#   - Use lighter resource limits so it runs on a laptop
+#
+# HOW TO USE
+# ----------
+# Start the dev stack (this file merges with docker-compose.yml):
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+#
+# Or use an alias in your shell profile:
+#   alias dcdev="docker compose -f docker-compose.yml -f docker-compose.dev.yml"
+#   dcdev up -d
+#   dcdev logs -f gateway
+#
+# HOW MOCK MODE WORKS
+# -------------------
+# When LITELLM_MODE=mock, the gateway detects the mock flag and returns
+# a placeholder response without calling any model backend.
+# This lets you:
+#   - Develop and test authentication, routing and audit logging
+#   - Run the full example scripts to see the request/response flow
+#   - Write and test your own code without needing a GPU
+#
+# TO SWITCH TO REAL MODELS
+# ------------------------
+# Remove this override file and use docker-compose.yml alone.
+# You will need a GPU and a HuggingFace token set in .env.
+#
+# =============================================================================
+
+version: "3.9"
+
+services:
+
+  # Override the gateway with development settings
+  gateway:
+    environment:
+      LITELLM_MODE: "mock"       # Tell the gateway to return mock responses
+      LOG_LEVEL: "debug"         # More verbose logging during development
+    # In dev, mount the source code with live reload enabled
+    volumes:
+      - ./gateway:/app/gateway   # Writable mount for live reload
+      - ./contracts:/app/contracts
+
+  # Override LiteLLM: mock mode, lighter resources
+  litellm:
+    environment:
+      LITELLM_MODE: "mock"
+      LOG_LEVEL: "DEBUG"
+    # No GPU vLLM backends exist in dev, so LiteLLM will not try to reach them.
+    # It will respond with mock data for all model calls.
+
+  # Disable all GPU-dependent vLLM services
+  # (Docker Compose dev override: set scale to 0 to skip these services)
+  vllm-general:
+    profiles: ["gpu"]          # Only start if --profile gpu is passed
+    deploy:
+      replicas: 0
+
+  vllm-code:
+    profiles: ["gpu"]
+    deploy:
+      replicas: 0
+
+  vllm-fast:
+    profiles: ["gpu"]
+    deploy:
+      replicas: 0
+
+  vllm-analysis:
+    profiles: ["gpu"]
+    deploy:
+      replicas: 0
+
+  # Disable gRPC server in dev (saves build time)
+  grpc-server:
+    profiles: ["gpu"]
+    deploy:
+      replicas: 0
+
+  # Disable monitoring services in dev (optional — remove to keep them)
+  prometheus:
+    profiles: ["monitoring"]
+    deploy:
+      replicas: 0
+
+  grafana:
+    profiles: ["monitoring"]
+    deploy:
+      replicas: 0
+
+  # Redis: same image, but no persistence in dev (data is fine to lose on restart)
+  redis:
+    command: redis-server      # No --appendonly: dev data is not important
+
+  # Postgres: same image, lighter settings
+  postgres:
+    environment:
+      POSTGRES_DB:       "enterprise_ai_dev"
+      POSTGRES_USER:     "aiplatform"
+      POSTGRES_PASSWORD: "dev_password_do_not_use_in_prod"

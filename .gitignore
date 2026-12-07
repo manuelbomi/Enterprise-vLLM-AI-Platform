@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment — NEVER commit secrets
+.env
+
+# Generated gRPC files (re-generated from inference.proto at build time)
+grpc/*_pb2.py
+grpc/*_pb2_grpc.py
+
+# Runtime outputs
+audit.log
+*.log
+runs/
+data/
+adapter/
+
+# Docker
+.docker/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Model weights (too large for git; stored in Docker volumes or object storage)
+*.bin
+*.safetensors
+*.gguf

@@ -1,0 +1,185 @@
+# =============================================================================
+# alerts.yml — Prometheus Alerting Rules
+# =============================================================================
+#
+# PURPOSE
+# -------
+# These rules define conditions that, when true for the specified duration,
+# fire an alert. Alertmanager receives fired alerts and routes them to the
+# right team (PagerDuty, Slack, email) based on severity labels.
+#
+# HOW TO READ THESE RULES
+# -----------------------
+# alert:  Human-readable name shown in Alertmanager and notification messages.
+# expr:   A PromQL expression. Alert fires when this evaluates to true (> 0).
+# for:    How long the condition must be continuously true before firing.
+#         This prevents alerts from flapping on brief spikes.
+# labels.severity:  "critical" pages on-call immediately; "warning" goes to Slack.
+# annotations.summary:    One line shown in notification subject.
+# annotations.description: Longer explanation + remediation hints.
+#
+# TESTING ALERTS
+# --------------
+# Use promtool to validate syntax before deploying:
+#   docker run --rm -v $(pwd)/monitoring:/etc/prometheus prom/prometheus \
+#     promtool check rules /etc/prometheus/alerts.yml
+# =============================================================================
+
+groups:
+  - name: "enterprise-ai-platform"
+    rules:
+
+      # -----------------------------------------------------------------------
+      # 1. HIGH ERROR RATE
+      # Operational meaning: More than 5% of requests are returning server
+      # errors (HTTP 5xx). This means users are seeing failures, not slow
+      # responses. Could be: a crashed vLLM backend, a misconfigured LiteLLM
+      # route, or the gateway running out of memory.
+      # Who to page: On-call AI platform engineer (critical).
+      # -----------------------------------------------------------------------
+      - alert: HighErrorRate
+        expr: >
+          (
+            sum(rate(http_requests_total{status=~"5.."}[5m]))
+            /
+            sum(rate(http_requests_total[5m]))
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          team: ai-platform
+        annotations:
+          summary: "High error rate on Enterprise AI Gateway (> 5%)"
+          description: >
+            More than 5% of requests are returning HTTP 5xx errors over the
+            last 5 minutes. Current value: {{ $value | humanizePercentage }}.
+            Check gateway logs (docker logs gateway) and LiteLLM proxy logs.
+            Verify all vLLM backends are running: docker compose ps.
+            If a specific model backend is down, LiteLLM should fall back
+            to the general model automatically — check LiteLLM routing logs.
+
+      # -----------------------------------------------------------------------
+      # 2. HIGH P95 LATENCY
+      # Operational meaning: The slowest 5% of requests are taking more than
+      # 10 seconds. This suggests a vLLM backend is overloaded, the KV cache
+      # is full and requests are queuing, or a very long document is blocking.
+      # Who to page: On-call AI platform engineer (warning → escalate if persists).
+      # -----------------------------------------------------------------------
+      - alert: HighLatencyP95
+        expr: >
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 10
+        for: 5m
+        labels:
+          severity: warning
+          team: ai-platform
+        annotations:
+          summary: "P95 latency exceeds 10 seconds on AI Gateway"
+          description: >
+            The 95th-percentile end-to-end response time is {{ $value }}s,
+            exceeding the 10-second SLO threshold.
+            Check vllm_num_requests_running and vllm_gpu_cache_usage_perc on
+            the affected model backend. If the queue is deep, consider
+            reducing MAX_NUM_SEQS or adding a second replica.
+            If a single long-document request is blocking, check if the
+            analysis model's max_model_len needs to be reduced.
+
+      # -----------------------------------------------------------------------
+      # 3. MODEL BACKEND DOWN
+      # Operational meaning: One of the vLLM instances has stopped responding
+      # to Prometheus scrapes. The model is unavailable and LiteLLM will route
+      # to fallbacks — but if no fallback is configured, users get errors.
+      # Who to page: On-call AI platform engineer (critical).
+      # -----------------------------------------------------------------------
+      - alert: ModelDown
+        expr: up{job=~"vllm-.*"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: ai-platform
+        annotations:
+          summary: "vLLM model backend is down: {{ $labels.job }}"
+          description: >
+            The {{ $labels.job }} backend ({{ $labels.model_alias }} model)
+            has been unreachable for 2 minutes.
+            Check the container: docker compose logs {{ $labels.job }}.
+            Common causes: GPU OOM (reduce GPU_MEMORY_UTILIZATION),
+            model download failed (check HF_TOKEN), port conflict.
+            Restart with: docker compose restart {{ $labels.job }}.
+            LiteLLM fallback status: check litellm logs for fallback activations.
+
+      # -----------------------------------------------------------------------
+      # 4. HIGH GPU MEMORY UTILISATION
+      # Operational meaning: The vLLM KV cache is nearly full. When it hits
+      # 100%, vLLM must evict pages (re-compute tokens), causing latency spikes.
+      # At 95%+, new requests start queueing instead of being served immediately.
+      # Who to page: On-call AI platform engineer (warning).
+      # -----------------------------------------------------------------------
+      - alert: HighGPUMemory
+        expr: vllm:gpu_cache_usage_perc > 0.90
+        for: 10m
+        labels:
+          severity: warning
+          team: ai-platform
+        annotations:
+          summary: "vLLM GPU KV cache above 90% on {{ $labels.job }}"
+          description: >
+            The KV cache utilisation on {{ $labels.job }} has been above 90%
+            for 10 minutes. Current value: {{ $value | humanizePercentage }}.
+            This model is under sustained heavy load. Options:
+            1. Reduce MAX_NUM_SEQS to limit concurrent requests.
+            2. Reduce MAX_MODEL_LEN to lower per-request cache usage.
+            3. Add a second replica of this vLLM backend and load balance.
+            4. If using long contexts, consider NF4 quantisation.
+
+      # -----------------------------------------------------------------------
+      # 5. RATE LIMIT HITS
+      # Operational meaning: More than 100 requests per minute are being
+      # rejected by the rate limiter. This means a user or department is
+      # sending traffic far beyond their configured quota.
+      # Who to page: AI platform team Slack channel (warning).
+      # -----------------------------------------------------------------------
+      - alert: RateLimitHits
+        expr: >
+          sum(rate(gateway_rate_limit_rejections_total[1m])) * 60 > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: ai-platform
+        annotations:
+          summary: "High rate-limit rejection rate (> 100/min)"
+          description: >
+            More than 100 requests per minute are being rejected by the
+            rate limiter. Current rate: {{ $value | humanize }} req/min.
+            Check gateway_rate_limit_rejections_total by user_id to identify
+            the user or service causing the spike.
+            If this is a legitimate increase in usage, raise the rate limit
+            in gateway/rate_limiter.py for that role or user.
+            If it looks like a runaway script, contact the user's manager.
+
+      # -----------------------------------------------------------------------
+      # 6. LITELLM PROXY DOWN
+      # Operational meaning: The LiteLLM proxy is not responding. This is a
+      # platform-wide outage — no AI requests can be served because all traffic
+      # flows through LiteLLM. This is the highest-priority alert.
+      # Who to page: On-call AI platform engineer + escalation manager (critical).
+      # -----------------------------------------------------------------------
+      - alert: LiteLLMProxyDown
+        expr: up{job="litellm-proxy"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: ai-platform
+        annotations:
+          summary: "CRITICAL: LiteLLM proxy is DOWN — all AI requests failing"
+          description: >
+            The LiteLLM proxy has been unreachable for 1 minute.
+            This is a full service outage — 100% of AI requests will fail.
+            Immediate actions:
+            1. Check container: docker compose logs litellm
+            2. Restart: docker compose restart litellm
+            3. If restart fails, check litellm/config.yaml for syntax errors.
+            4. Verify the LITELLM_MASTER_KEY secret is correctly mounted.
+            5. Check that all vLLM backends are up (LiteLLM validates them on start).
+            Escalate to the AI platform lead if not resolved in 5 minutes.

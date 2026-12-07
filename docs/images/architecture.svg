@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 720" width="1000" height="720" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="2" dy="2" stdDeviation="3" flood-color="#00000022"/>
+    </filter>
+    <marker id="arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#888"/>
+    </marker>
+    <marker id="arrow-grpc" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#E67E22"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1000" height="720" fill="#F8F9FA" rx="0"/>
+
+  <!-- Title -->
+  <text x="500" y="32" text-anchor="middle" font-size="18" font-weight="bold" fill="#2C3E50">Enterprise vLLM AI Platform — System Architecture</text>
+  <line x1="80" y1="42" x2="920" y2="42" stroke="#BDC3C7" stroke-width="1"/>
+
+  <!-- ══════════════════════════════════════════════
+       LAYER 1: ENTERPRISE USERS
+       ══════════════════════════════════════════════ -->
+  <text x="30" y="78" font-size="10" font-weight="bold" fill="#7F8C8D" transform="rotate(-90,30,78)" text-anchor="middle">USERS</text>
+  <text x="500" y="68" text-anchor="middle" font-size="11" font-weight="bold" fill="#7F8C8D" letter-spacing="2">ENTERPRISE USERS</text>
+
+  <!-- Developer -->
+  <rect x="68" y="78" width="120" height="44" rx="6" fill="#4A90D9" filter="url(#shadow)"/>
+  <text x="128" y="96" text-anchor="middle" font-size="13" fill="white">👨‍💻</text>
+  <text x="128" y="112" text-anchor="middle" font-size="11" font-weight="bold" fill="white">Developer</text>
+
+  <!-- Engineer -->
+  <rect x="208" y="78" width="120" height="44" rx="6" fill="#5BA65B" filter="url(#shadow)"/>
+  <text x="268" y="96" text-anchor="middle" font-size="13" fill="white">🔧</text>
+  <text x="268" y="112" text-anchor="middle" font-size="11" font-weight="bold" fill="white">Engineer</text>
+
+  <!-- Executive -->
+  <rect x="348" y="78" width="120" height="44" rx="6" fill="#E8A838" filter="url(#shadow)"/>
+  <text x="408" y="96" text-anchor="middle" font-size="13" fill="white">📊</text>
+  <text x="408" y="112" text-anchor="middle" font-size="11" font-weight="bold" fill="white">Executive</text>
+
+  <!-- HR -->
+  <rect x="488" y="78" width="120" height="44" rx="6" fill="#C97DD9" filter="url(#shadow)"/>
+  <text x="548" y="96" text-anchor="middle" font-size="13" fill="white">👥</text>
+  <text x="548" y="112" text-anchor="middle" font-size="11" font-weight="bold" fill="white">HR</text>
+
+  <!-- Maintenance -->
+  <rect x="628" y="78" width="120" height="44" rx="6" fill="#E85858" filter="url(#shadow)"/>
+  <text x="688" y="96" text-anchor="middle" font-size="13" fill="white">🛠️</text>
+  <text x="688" y="112" text-anchor="middle" font-size="11" font-weight="bold" fill="white">Maintenance</text>
+
+  <!-- Logistics -->
+  <rect x="768" y="78" width="120" height="44" rx="6" fill="#5BBDBE" filter="url(#shadow)"/>
+  <text x="828" y="96" text-anchor="middle" font-size="13" fill="white">🚚</text>
+  <text x="828" y="112" text-anchor="middle" font-size="11" font-weight="bold" fill="white">Logistics</text>
+
+  <!-- Arrow layer 1 → layer 2 -->
+  <line x1="460" y1="122" x2="460" y2="168" stroke="#888" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ══════════════════════════════════════════════
+       LAYER 2: API GATEWAY
+       ══════════════════════════════════════════════ -->
+  <text x="500" y="186" text-anchor="middle" font-size="11" font-weight="bold" fill="#7F8C8D" letter-spacing="2">API GATEWAY</text>
+  <rect x="68" y="192" width="800" height="58" rx="8" fill="#2C3E50" filter="url(#shadow)"/>
+  <text x="468" y="218" text-anchor="middle" font-size="15" font-weight="bold" fill="white">Enterprise AI Gateway</text>
+  <text x="468" y="237" text-anchor="middle" font-size="11" fill="#BDC3C7">Auth · RBAC · Rate Limiting · Audit Logging · REST API · JWT Tokens</text>
+
+  <!-- Arrow layer 2 → layer 3 -->
+  <line x1="460" y1="250" x2="460" y2="296" stroke="#888" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- gRPC side arrow from gateway -->
+  <line x1="868" y1="221" x2="930" y2="221" stroke="#E67E22" stroke-width="2" marker-end="url(#arrow-grpc)"/>
+  <rect x="930" y="200" width="52" height="42" rx="6" fill="#E67E22" filter="url(#shadow)"/>
+  <text x="956" y="216" text-anchor="middle" font-size="9" font-weight="bold" fill="white">gRPC</text>
+  <text x="956" y="230" text-anchor="middle" font-size="9" fill="white">Server</text>
+
+  <!-- ══════════════════════════════════════════════
+       LAYER 3: LITELLM ROUTING
+       ══════════════════════════════════════════════ -->
+  <text x="500" y="315" text-anchor="middle" font-size="11" font-weight="bold" fill="#7F8C8D" letter-spacing="2">ROUTING &amp; GOVERNANCE</text>
+  <rect x="68" y="320" width="800" height="58" rx="8" fill="#1ABC9C" filter="url(#shadow)"/>
+  <text x="468" y="346" text-anchor="middle" font-size="15" font-weight="bold" fill="white">LiteLLM Proxy</text>
+  <text x="468" y="365" text-anchor="middle" font-size="11" fill="#E8F8F5">Model Routing · Load Balancing · Fallbacks · Usage Tracking · Redis Cache</text>
+
+  <!-- Arrow layer 3 → layer 4 -->
+  <line x1="460" y1="378" x2="460" y2="416" stroke="#888" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ══════════════════════════════════════════════
+       LAYER 4: MODEL SERVING
+       ══════════════════════════════════════════════ -->
+  <text x="500" y="435" text-anchor="middle" font-size="11" font-weight="bold" fill="#7F8C8D" letter-spacing="2">MODEL SERVING (GPU)</text>
+
+  <!-- vLLM General -->
+  <rect x="68" y="442" width="178" height="68" rx="8" fill="#8E44AD" filter="url(#shadow)"/>
+  <text x="157" y="463" text-anchor="middle" font-size="12" font-weight="bold" fill="white">vLLM — General</text>
+  <text x="157" y="479" text-anchor="middle" font-size="10" fill="#D7BDE2">Qwen2.5-7B-Instruct</text>
+  <text x="157" y="495" text-anchor="middle" font-size="9" fill="#BDC3C7">HR · Exec · Logistics</text>
+
+  <!-- vLLM Code -->
+  <rect x="262" y="442" width="178" height="68" rx="8" fill="#6C3483" filter="url(#shadow)"/>
+  <text x="351" y="463" text-anchor="middle" font-size="12" font-weight="bold" fill="white">vLLM — Code</text>
+  <text x="351" y="479" text-anchor="middle" font-size="10" fill="#D7BDE2">Qwen2.5-Coder-7B</text>
+  <text x="351" y="495" text-anchor="middle" font-size="9" fill="#BDC3C7">Dev · Engineer</text>
+
+  <!-- vLLM Fast -->
+  <rect x="456" y="442" width="178" height="68" rx="8" fill="#A569BD" filter="url(#shadow)"/>
+  <text x="545" y="463" text-anchor="middle" font-size="12" font-weight="bold" fill="white">vLLM — Fast</text>
+  <text x="545" y="479" text-anchor="middle" font-size="10" fill="#D7BDE2">Qwen2.5-1.5B-Instruct</text>
+  <text x="545" y="495" text-anchor="middle" font-size="9" fill="#BDC3C7">Low-latency tasks</text>
+
+  <!-- vLLM Analysis -->
+  <rect x="650" y="442" width="178" height="68" rx="8" fill="#7D3C98" filter="url(#shadow)"/>
+  <text x="739" y="463" text-anchor="middle" font-size="12" font-weight="bold" fill="white">vLLM — Analysis</text>
+  <text x="739" y="479" text-anchor="middle" font-size="10" fill="#D7BDE2">Mistral-7B-Instruct</text>
+  <text x="739" y="495" text-anchor="middle" font-size="9" fill="#BDC3C7">Long docs · Reports</text>
+
+  <!-- GPU badge -->
+  <rect x="68" y="516" width="760" height="18" rx="4" fill="#1A1A2E" opacity="0.7"/>
+  <text x="448" y="529" text-anchor="middle" font-size="10" fill="#A29BFE">⚡ NVIDIA GPU Nodes — PagedAttention · Continuous Batching · BF16/FP16</text>
+
+  <!-- Arrow layer 4 → layer 5 -->
+  <line x1="460" y1="534" x2="460" y2="572" stroke="#888" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ══════════════════════════════════════════════
+       LAYER 5: OBSERVABILITY
+       ══════════════════════════════════════════════ -->
+  <text x="500" y="591" text-anchor="middle" font-size="11" font-weight="bold" fill="#7F8C8D" letter-spacing="2">OBSERVABILITY</text>
+
+  <!-- Prometheus -->
+  <rect x="128" y="597" width="200" height="52" rx="8" fill="#E67E22" filter="url(#shadow)"/>
+  <text x="228" y="619" text-anchor="middle" font-size="13" font-weight="bold" fill="white">Prometheus</text>
+  <text x="228" y="636" text-anchor="middle" font-size="10" fill="#FDEBD0">Metrics · Alerting</text>
+
+  <!-- Grafana -->
+  <rect x="378" y="597" width="200" height="52" rx="8" fill="#27AE60" filter="url(#shadow)"/>
+  <text x="478" y="619" text-anchor="middle" font-size="13" font-weight="bold" fill="white">Grafana</text>
+  <text x="478" y="636" text-anchor="middle" font-size="10" fill="#D5F5E3">Dashboards · Visualization</text>
+
+  <!-- Audit Log -->
+  <rect x="628" y="597" width="200" height="52" rx="8" fill="#E74C3C" filter="url(#shadow)"/>
+  <text x="728" y="619" text-anchor="middle" font-size="13" font-weight="bold" fill="white">Audit Log</text>
+  <text x="728" y="636" text-anchor="middle" font-size="10" fill="#FADBD8">Every request logged</text>
+
+  <!-- Legend -->
+  <rect x="68" y="665" width="860" height="44" rx="6" fill="#ECF0F1" stroke="#BDC3C7" stroke-width="1"/>
+  <text x="88" y="681" font-size="10" font-weight="bold" fill="#7F8C8D">LEGEND:</text>
+  <rect x="140" y="671" width="12" height="12" rx="2" fill="#4A90D9"/>
+  <text x="158" y="681" font-size="10" fill="#2C3E50">Users</text>
+  <rect x="210" y="671" width="12" height="12" rx="2" fill="#2C3E50"/>
+  <text x="228" y="681" font-size="10" fill="#2C3E50">Gateway</text>
+  <rect x="295" y="671" width="12" height="12" rx="2" fill="#1ABC9C"/>
+  <text x="313" y="681" font-size="10" fill="#2C3E50">LiteLLM</text>
+  <rect x="373" y="671" width="12" height="12" rx="2" fill="#8E44AD"/>
+  <text x="391" y="681" font-size="10" fill="#2C3E50">vLLM</text>
+  <rect x="430" y="671" width="12" height="12" rx="2" fill="#E67E22"/>
+  <text x="448" y="681" font-size="10" fill="#2C3E50">Prometheus</text>
+  <rect x="525" y="671" width="12" height="12" rx="2" fill="#27AE60"/>
+  <text x="543" y="681" font-size="10" fill="#2C3E50">Grafana</text>
+  <rect x="600" y="671" width="12" height="12" rx="2" fill="#E74C3C"/>
+  <text x="618" y="681" font-size="10" fill="#2C3E50">Audit</text>
+  <rect x="660" y="671" width="12" height="12" rx="2" fill="#E67E22"/>
+  <text x="678" y="681" font-size="10" fill="#2C3E50">gRPC</text>
+  <text x="740" y="681" font-size="10" fill="#7F8C8D">github.com/manuelbomi/Enterprise-vLLM-AI-Platform</text>
+
+  <!-- Second row of legend -->
+  <text x="88" y="699" font-size="10" font-weight="bold" fill="#7F8C8D">FLOW:</text>
+  <line x1="130" y1="694" x2="160" y2="694" stroke="#888" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="168" y="699" font-size="10" fill="#2C3E50">REST / HTTP</text>
+  <line x1="255" y1="694" x2="285" y2="694" stroke="#E67E22" stroke-width="2" marker-end="url(#arrow-grpc)"/>
+  <text x="293" y="699" font-size="10" fill="#2C3E50">gRPC</text>
+</svg>

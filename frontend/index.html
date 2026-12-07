@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enterprise AI Platform</title>
+  <style>
+    /* -----------------------------------------------------------------------
+       Enterprise AI Platform — Web Dashboard
+       A clean, role-aware UI that lets any employee in the company send
+       prompts to the right AI model for their department.
+       ----------------------------------------------------------------------- */
+
+    :root {
+      --brand-dark:   #1A2332;
+      --brand-mid:    #2C3E50;
+      --brand-accent: #1ABC9C;
+      --brand-blue:   #3498DB;
+      --text-light:   #ECF0F1;
+      --text-muted:   #BDC3C7;
+      --bg-card:      #253444;
+      --bg-input:     #1E2D3D;
+      --danger:       #E74C3C;
+      --success:      #2ECC71;
+      --warn:         #F39C12;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--brand-dark);
+      color: var(--text-light);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ---- TOP NAV --------------------------------------------------------- */
+    header {
+      background: var(--brand-mid);
+      padding: 0 24px;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid var(--brand-accent);
+      box-shadow: 0 2px 8px rgba(0,0,0,.4);
+    }
+
+    .logo { display: flex; align-items: center; gap: 12px; }
+    .logo-icon {
+      width: 32px; height: 32px;
+      background: var(--brand-accent);
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px;
+    }
+    .logo-text { font-size: 17px; font-weight: 700; letter-spacing: .3px; }
+    .logo-sub  { font-size: 11px; color: var(--text-muted); letter-spacing: 1px; text-transform: uppercase; }
+
+    .nav-right { display: flex; align-items: center; gap: 20px; }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 6px var(--success);
+    }
+    .status-label { font-size: 12px; color: var(--text-muted); }
+
+    /* ---- LAYOUT ---------------------------------------------------------- */
+    .app-body {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* ---- SIDEBAR --------------------------------------------------------- */
+    aside {
+      width: 240px;
+      background: var(--brand-mid);
+      border-right: 1px solid rgba(255,255,255,.07);
+      display: flex;
+      flex-direction: column;
+      padding: 16px 0;
+      flex-shrink: 0;
+    }
+
+    .sidebar-section { margin-bottom: 24px; }
+    .sidebar-label {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      padding: 0 16px 8px;
+    }
+
+    /* Role selector */
+    .role-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      color: var(--text-light);
+      width: 100%;
+      text-align: left;
+      font-size: 14px;
+      border-left: 3px solid transparent;
+      transition: background .15s, border-color .15s;
+    }
+    .role-btn:hover  { background: rgba(255,255,255,.05); }
+    .role-btn.active { background: rgba(26,188,156,.12); border-left-color: var(--brand-accent); }
+    .role-icon { font-size: 18px; width: 24px; text-align: center; }
+    .role-name { font-weight: 500; }
+    .role-dept { font-size: 11px; color: var(--text-muted); }
+
+    /* Model info panel */
+    .model-badge {
+      margin: 0 16px;
+      background: var(--bg-card);
+      border-radius: 8px;
+      padding: 10px 12px;
+      border: 1px solid rgba(255,255,255,.08);
+    }
+    .model-badge-label { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; }
+    .model-badge-name  { font-size: 13px; font-weight: 600; color: var(--brand-accent); margin-top: 2px; }
+    .model-badge-desc  { font-size: 11px; color: var(--text-muted); margin-top: 4px; line-height: 1.4; }
+
+    /* ---- MAIN CHAT AREA -------------------------------------------------- */
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .chat-header {
+      padding: 14px 24px;
+      background: var(--bg-card);
+      border-bottom: 1px solid rgba(255,255,255,.07);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .chat-title { font-size: 15px; font-weight: 600; }
+    .chat-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+    .token-meter {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .token-bar {
+      width: 80px; height: 6px;
+      background: rgba(255,255,255,.1);
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .token-fill {
+      height: 100%;
+      background: var(--brand-accent);
+      border-radius: 3px;
+      transition: width .3s;
+    }
+
+    /* Chat messages */
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .message {
+      display: flex;
+      gap: 12px;
+      max-width: 820px;
+    }
+    .message.user  { align-self: flex-end; flex-direction: row-reverse; }
+    .message.assistant { align-self: flex-start; }
+
+    .avatar {
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+    .message.user .avatar      { background: var(--brand-blue); }
+    .message.assistant .avatar { background: var(--brand-accent); }
+
+    .bubble {
+      padding: 12px 16px;
+      border-radius: 12px;
+      font-size: 14px;
+      line-height: 1.6;
+      max-width: 680px;
+    }
+    .message.user .bubble {
+      background: var(--brand-blue);
+      border-bottom-right-radius: 4px;
+    }
+    .message.assistant .bubble {
+      background: var(--bg-card);
+      border-bottom-left-radius: 4px;
+      border: 1px solid rgba(255,255,255,.07);
+    }
+
+    .bubble-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 4px;
+      display: flex;
+      gap: 8px;
+    }
+    .bubble-meta span { display: flex; align-items: center; gap: 4px; }
+
+    /* Welcome card */
+    .welcome-card {
+      background: var(--bg-card);
+      border: 1px solid rgba(26,188,156,.3);
+      border-radius: 12px;
+      padding: 24px;
+      margin: 0 auto;
+      max-width: 600px;
+      text-align: center;
+    }
+    .welcome-card h2 { font-size: 20px; margin-bottom: 8px; }
+    .welcome-card p  { font-size: 14px; color: var(--text-muted); line-height: 1.6; margin-bottom: 16px; }
+
+    .quick-prompts {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      text-align: left;
+    }
+    .qp-btn {
+      background: var(--bg-input);
+      border: 1px solid rgba(255,255,255,.1);
+      color: var(--text-light);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+      text-align: left;
+    }
+    .qp-btn:hover { border-color: var(--brand-accent); background: rgba(26,188,156,.08); }
+    .qp-label { font-size: 10px; color: var(--brand-accent); display: block; margin-bottom: 2px; text-transform: uppercase; letter-spacing: .8px; }
+
+    /* Input row */
+    .input-row {
+      padding: 16px 24px;
+      background: var(--bg-card);
+      border-top: 1px solid rgba(255,255,255,.07);
+      display: flex;
+      gap: 12px;
+      align-items: flex-end;
+    }
+    textarea {
+      flex: 1;
+      background: var(--bg-input);
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 10px;
+      color: var(--text-light);
+      font-size: 14px;
+      padding: 12px 14px;
+      resize: none;
+      outline: none;
+      min-height: 48px;
+      max-height: 160px;
+      line-height: 1.5;
+      transition: border-color .15s;
+    }
+    textarea:focus { border-color: var(--brand-accent); }
+    textarea::placeholder { color: var(--text-muted); }
+
+    .send-btn {
+      width: 48px; height: 48px;
+      background: var(--brand-accent);
+      border: none;
+      border-radius: 10px;
+      color: white;
+      font-size: 20px;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: background .15s, transform .1s;
+      flex-shrink: 0;
+    }
+    .send-btn:hover   { background: #17a589; }
+    .send-btn:active  { transform: scale(.96); }
+    .send-btn:disabled { background: rgba(26,188,156,.3); cursor: not-allowed; }
+
+    /* ---- RIGHT PANEL (metrics) ------------------------------------------ */
+    .metrics-panel {
+      width: 220px;
+      background: var(--brand-mid);
+      border-left: 1px solid rgba(255,255,255,.07);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex-shrink: 0;
+      overflow-y: auto;
+    }
+
+    .panel-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      margin-bottom: 4px;
+    }
+
+    .metric-card {
+      background: var(--bg-card);
+      border-radius: 8px;
+      padding: 10px 12px;
+      border: 1px solid rgba(255,255,255,.07);
+    }
+    .metric-label { font-size: 11px; color: var(--text-muted); }
+    .metric-value { font-size: 22px; font-weight: 700; color: var(--brand-accent); line-height: 1; margin-top: 2px; }
+    .metric-unit  { font-size: 11px; color: var(--text-muted); }
+
+    .model-status {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(255,255,255,.05);
+      font-size: 12px;
+    }
+    .model-status:last-child { border-bottom: none; }
+    .ms-name { color: var(--text-light); }
+    .ms-dot  { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+    .ms-dot.warn  { background: var(--warn); }
+    .ms-dot.down  { background: var(--danger); }
+
+    /* Loading animation */
+    .typing { display: flex; gap: 4px; align-items: center; padding: 8px 0; }
+    .typing span {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--brand-accent); opacity: .4;
+      animation: bounce 1.2s infinite;
+    }
+    .typing span:nth-child(2) { animation-delay: .2s; }
+    .typing span:nth-child(3) { animation-delay: .4s; }
+    @keyframes bounce {
+      0%, 60%, 100% { transform: translateY(0); opacity: .4; }
+      30%            { transform: translateY(-6px); opacity: 1; }
+    }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 3px; }
+  </style>
+</head>
+<body>
+
+<!-- =========================================================
+     TOP NAVIGATION BAR
+     Shows platform name and live connection status
+     ========================================================= -->
+<header>
+  <div class="logo">
+    <div class="logo-icon">🤖</div>
+    <div>
+      <div class="logo-text">Enterprise AI Platform</div>
+      <div class="logo-sub">Powered by vLLM · LiteLLM</div>
+    </div>
+  </div>
+  <div class="nav-right">
+    <div class="status-dot" id="statusDot"></div>
+    <span class="status-label" id="statusLabel">All models online</span>
+    <span style="font-size:12px;color:var(--text-muted);" id="userLabel">Select a role →</span>
+  </div>
+</header>
+
+<!-- =========================================================
+     MAIN APPLICATION BODY
+     Three-column layout: sidebar | chat | metrics
+     ========================================================= -->
+<div class="app-body">
+
+  <!-- ---- LEFT SIDEBAR: Role Selector ----------------------------------- -->
+  <aside>
+    <div class="sidebar-section">
+      <div class="sidebar-label">Your Role</div>
+
+      <!-- Each button represents a department in the enterprise.
+           Clicking it loads that role's default model and example prompts. -->
+      <button class="role-btn active" onclick="selectRole('developer')" id="role-developer">
+        <span class="role-icon">👨‍💻</span>
+        <div><div class="role-name">Developer</div><div class="role-dept">Engineering</div></div>
+      </button>
+      <button class="role-btn" onclick="selectRole('engineer')" id="role-engineer">
+        <span class="role-icon">🔧</span>
+        <div><div class="role-name">Engineer</div><div class="role-dept">Engineering</div></div>
+      </button>
+      <button class="role-btn" onclick="selectRole('executive')" id="role-executive">
+        <span class="role-icon">📊</span>
+        <div><div class="role-name">Executive</div><div class="role-dept">C-Suite</div></div>
+      </button>
+      <button class="role-btn" onclick="selectRole('hr')" id="role-hr">
+        <span class="role-icon">👥</span>
+        <div><div class="role-name">HR</div><div class="role-dept">Human Resources</div></div>
+      </button>
+      <button class="role-btn" onclick="selectRole('maintenance')" id="role-maintenance">
+        <span class="role-icon">🛠️</span>
+        <div><div class="role-name">Maintenance</div><div class="role-dept">Operations</div></div>
+      </button>
+      <button class="role-btn" onclick="selectRole('logistics')" id="role-logistics">
+        <span class="role-icon">🚚</span>
+        <div><div class="role-name">Logistics</div><div class="role-dept">Supply Chain</div></div>
+      </button>
+    </div>
+
+    <!-- Active model info -->
+    <div class="sidebar-section">
+      <div class="sidebar-label">Active Model</div>
+      <div class="model-badge">
+        <div class="model-badge-label">Alias</div>
+        <div class="model-badge-name" id="activeModelName">code</div>
+        <div class="model-badge-desc" id="activeModelDesc">Qwen2.5-Coder-7B — optimised for code generation and review</div>
+      </div>
+    </div>
+
+    <!-- Token usage -->
+    <div class="sidebar-section">
+      <div class="sidebar-label">Session Usage</div>
+      <div style="padding: 0 16px; font-size:12px; color:var(--text-muted);">
+        <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+          <span>Tokens used</span><span id="tokenCount">0</span>
+        </div>
+        <div class="token-bar"><div class="token-fill" id="tokenFill" style="width:0%"></div></div>
+        <div style="display:flex;justify-content:space-between;margin-top:4px;">
+          <span>0</span><span id="tokenMax">4,096</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ---- MAIN CHAT PANEL ----------------------------------------------- -->
+  <main>
+    <div class="chat-header">
+      <div>
+        <div class="chat-title" id="chatTitle">Developer Assistant</div>
+        <div class="chat-subtitle" id="chatSubtitle">Code review · Debug help · Documentation · Test generation</div>
+      </div>
+      <div class="token-meter">
+        <span>Rate limit:</span>
+        <span id="rateLimit" style="color:var(--brand-accent);font-weight:600;">60 req/min</span>
+      </div>
+    </div>
+
+    <!-- Message history -->
+    <div class="messages" id="messages">
+      <!-- Welcome card shown on first load -->
+      <div class="welcome-card" id="welcomeCard">
+        <h2>Welcome to the Enterprise AI Platform 👋</h2>
+        <p>
+          This platform connects you to powerful open-weight language models running
+          on your company's own GPU infrastructure. Your data never leaves the building.
+          Select your role on the left, then ask anything.
+        </p>
+        <div class="quick-prompts" id="quickPrompts">
+          <!-- Filled by JavaScript based on selected role -->
+        </div>
+      </div>
+    </div>
+
+    <!-- Input area -->
+    <div class="input-row">
+      <textarea
+        id="promptInput"
+        placeholder="Ask the AI anything relevant to your work…"
+        rows="1"
+        onkeydown="handleKey(event)"
+        oninput="autoResize(this)"
+      ></textarea>
+      <button class="send-btn" id="sendBtn" onclick="sendMessage()" title="Send (Enter)">➤</button>
+    </div>
+  </main>
+
+  <!-- ---- RIGHT PANEL: Live Metrics ------------------------------------ -->
+  <div class="metrics-panel">
+    <div>
+      <div class="panel-title">Platform Health</div>
+      <div class="metric-card" style="margin-bottom:8px;">
+        <div class="metric-label">Requests today</div>
+        <div class="metric-value" id="reqToday">1,284</div>
+        <div class="metric-unit">across all departments</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Avg latency</div>
+        <div class="metric-value" id="avgLatency">340</div>
+        <div class="metric-unit">milliseconds</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel-title">Model Status</div>
+      <div class="metric-card">
+        <div class="model-status">
+          <span class="ms-name">general</span><span class="ms-dot"></span>
+        </div>
+        <div class="model-status">
+          <span class="ms-name">code</span><span class="ms-dot"></span>
+        </div>
+        <div class="model-status">
+          <span class="ms-name">fast</span><span class="ms-dot"></span>
+        </div>
+        <div class="model-status">
+          <span class="ms-name">analysis</span><span class="ms-dot"></span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel-title">By Department</div>
+      <div class="metric-card" style="font-size:12px;">
+        <div class="model-status"><span class="ms-name">👨‍💻 Developer</span><span style="color:var(--brand-accent)">412</span></div>
+        <div class="model-status"><span class="ms-name">🔧 Engineer</span><span style="color:var(--brand-accent)">287</span></div>
+        <div class="model-status"><span class="ms-name">📊 Executive</span><span style="color:var(--brand-accent)">94</span></div>
+        <div class="model-status"><span class="ms-name">👥 HR</span><span style="color:var(--brand-accent)">198</span></div>
+        <div class="model-status"><span class="ms-name">🛠️ Maintenance</span><span style="color:var(--brand-accent)">173</span></div>
+        <div class="model-status"><span class="ms-name">🚚 Logistics</span><span style="color:var(--brand-accent)">120</span></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel-title">Infrastructure</div>
+      <div class="metric-card" style="font-size:12px; color:var(--text-muted);">
+        <div style="margin-bottom:6px;">🗄️ LiteLLM Proxy <span style="color:var(--success)">●</span></div>
+        <div style="margin-bottom:6px;">⚡ Redis Cache <span style="color:var(--success)">●</span></div>
+        <div style="margin-bottom:6px;">🗃️ Postgres <span style="color:var(--success)">●</span></div>
+        <div>📈 Prometheus <span style="color:var(--success)">●</span></div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- end app-body -->
+
+<script>
+  // =========================================================================
+  // ROLE CONFIGURATION
+  // Each role maps to: a model alias, display info, and example prompts.
+  // This mirrors the RBAC configuration in gateway/auth.py.
+  // =========================================================================
+  const ROLES = {
+    developer: {
+      title:     'Developer Assistant',
+      subtitle:  'Code review · Debug help · Documentation · Test generation',
+      model:     'code',
+      modelName: 'code',
+      modelDesc: 'Qwen2.5-Coder-7B — optimised for code generation and review',
+      rateLimit: '60 req/min',
+      maxTokens: '4,096',
+      prompts: [
+        { label: 'Code Review',   text: 'Review this Python function for bugs and suggest improvements:\n\ndef calculate_discount(price, discount_pct):\n    return price - discount_pct / 100' },
+        { label: 'Write Tests',   text: 'Write pytest unit tests for a function that validates email addresses.' },
+        { label: 'Debug Help',    text: 'Explain this error: AttributeError: \'NoneType\' object has no attribute \'split\'' },
+        { label: 'Docstring',     text: 'Write a NumPy-style docstring for a function that merges two sorted lists.' },
+      ],
+    },
+    engineer: {
+      title:     'Engineering Assistant',
+      subtitle:  'Architecture Q&A · Technical docs · System design · Analysis',
+      model:     'code',
+      modelName: 'code',
+      modelDesc: 'Qwen2.5-Coder-7B — optimised for technical engineering tasks',
+      rateLimit: '60 req/min',
+      maxTokens: '4,096',
+      prompts: [
+        { label: 'Architecture',  text: 'What are the trade-offs between a monolith and microservices for a team of 10 engineers?' },
+        { label: 'System Design', text: 'Design a rate limiter that handles 10,000 requests per second.' },
+        { label: 'Explain Code',  text: 'Explain how consistent hashing works and when to use it.' },
+        { label: 'Tech Docs',     text: 'Write a one-page technical spec for a webhook delivery system with retry logic.' },
+      ],
+    },
+    executive: {
+      title:     'Executive Briefing Assistant',
+      subtitle:  'Report summaries · Board updates · Strategic Q&A · Tech translation',
+      model:     'analysis',
+      modelName: 'analysis',
+      modelDesc: 'Mistral-7B — optimised for long-document analysis and summaries',
+      rateLimit: '20 req/min',
+      maxTokens: '8,192',
+      prompts: [
+        { label: 'Exec Summary',  text: 'Summarise this Q3 engineering report in 5 bullet points for a board presentation.' },
+        { label: 'Tech → Business', text: 'Translate this for a non-technical CEO: "We migrated to a microservices architecture with Kubernetes orchestration to improve horizontal scalability."' },
+        { label: 'Board Update',  text: 'Write a 2-paragraph board update on our AI platform rollout progress.' },
+        { label: 'Risk Summary',  text: 'What are the top 3 business risks of deploying AI in an enterprise HR process?' },
+      ],
+    },
+    hr: {
+      title:     'HR Assistant',
+      subtitle:  'Job descriptions · Policy drafts · Interview questions · Onboarding',
+      model:     'general',
+      modelName: 'general',
+      modelDesc: 'Qwen2.5-7B — general purpose, optimised for professional writing',
+      rateLimit: '30 req/min',
+      maxTokens: '4,096',
+      prompts: [
+        { label: 'Job Description', text: 'Write a job description for a Senior Machine Learning Engineer. The role requires Python, PyTorch, and experience with LLM fine-tuning.' },
+        { label: 'Policy Draft',    text: 'Draft a 3-paragraph remote work policy for a 500-person technology company.' },
+        { label: 'Interview Qs',    text: 'Write 5 behavioural interview questions for a data engineer role, focusing on collaboration and problem-solving.' },
+        { label: 'Onboarding Plan', text: 'Create a 30-60-90 day onboarding plan for a new software engineer joining a fintech startup.' },
+      ],
+    },
+    maintenance: {
+      title:     'Maintenance & Operations Assistant',
+      subtitle:  'Incident analysis · Runbook generation · Troubleshooting · Shift handover',
+      model:     'general',
+      modelName: 'general',
+      modelDesc: 'Qwen2.5-7B — general purpose for operational tasks',
+      rateLimit: '30 req/min',
+      maxTokens: '4,096',
+      prompts: [
+        { label: 'Incident Report', text: 'Write a post-incident report for: our primary database server went offline at 14:32 for 23 minutes due to a full disk partition on /var/log.' },
+        { label: 'Runbook',         text: 'Create a runbook for restarting a Redis cluster without data loss.' },
+        { label: 'Troubleshoot',    text: 'A conveyor belt motor is running hot (85°C vs normal 55°C) and making a grinding noise. What should maintenance check first?' },
+        { label: 'Shift Handover',  text: 'Write a shift handover note template for a 24/7 manufacturing operations team.' },
+      ],
+    },
+    logistics: {
+      title:     'Logistics & Supply Chain Assistant',
+      subtitle:  'Delay analysis · Supplier emails · Customs docs · Exception reports',
+      model:     'general',
+      modelName: 'general',
+      modelDesc: 'Qwen2.5-7B — general purpose for logistics and supply chain tasks',
+      rateLimit: '30 req/min',
+      maxTokens: '4,096',
+      prompts: [
+        { label: 'Delay Analysis',   text: 'Shipment SH-20481 from Shenzhen to Rotterdam is 8 days late due to port congestion. Analyse the downstream impact on our Q4 inventory.' },
+        { label: 'Supplier Email',   text: 'Write a professional but firm email to a supplier who has missed the delivery window for critical components for the third time this quarter.' },
+        { label: 'Exception Report', text: 'Generate an exception report template for logistics managers to use when a shipment misses its SLA.' },
+        { label: 'Customs Summary',  text: 'Summarise the key requirements for importing electronic components from Taiwan to the EU under HS code 8542.' },
+      ],
+    },
+  };
+
+  // =========================================================================
+  // STATE
+  // =========================================================================
+  let currentRole  = 'developer';
+  let totalTokens  = 0;
+  let messageCount = 0;
+
+  // =========================================================================
+  // ROLE SELECTION
+  // Updates the UI to reflect the chosen department and its AI model
+  // =========================================================================
+  function selectRole(role) {
+    currentRole = role;
+    const cfg = ROLES[role];
+
+    // Update sidebar highlight
+    document.querySelectorAll('.role-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('role-' + role).classList.add('active');
+
+    // Update model badge
+    document.getElementById('activeModelName').textContent = cfg.modelName;
+    document.getElementById('activeModelDesc').textContent = cfg.modelDesc;
+
+    // Update chat header
+    document.getElementById('chatTitle').textContent   = cfg.title;
+    document.getElementById('chatSubtitle').textContent = cfg.subtitle;
+    document.getElementById('rateLimit').textContent   = cfg.rateLimit;
+    document.getElementById('tokenMax').textContent    = cfg.maxTokens;
+
+    // Rebuild quick prompts
+    const qp = document.getElementById('quickPrompts');
+    qp.innerHTML = cfg.prompts.map(p =>
+      `<button class="qp-btn" onclick="usePrompt('${p.text.replace(/'/g, "\\'")}')">
+         <span class="qp-label">${p.label}</span>${p.text.substring(0, 60)}…
+       </button>`
+    ).join('');
+
+    // Show welcome card if no messages yet
+    const wc = document.getElementById('welcomeCard');
+    if (wc) wc.style.display = 'block';
+  }
+
+  // =========================================================================
+  // QUICK PROMPT: fills the textarea with a sample prompt
+  // =========================================================================
+  function usePrompt(text) {
+    const ta = document.getElementById('promptInput');
+    ta.value = text;
+    autoResize(ta);
+    document.getElementById('welcomeCard')?.remove();
+    ta.focus();
+  }
+
+  // =========================================================================
+  // SEND MESSAGE
+  // In production this POSTs to /v1/chat on the FastAPI gateway with a JWT.
+  // Here we simulate the response so the demo works without a running server.
+  // =========================================================================
+  async function sendMessage() {
+    const input = document.getElementById('promptInput');
+    const text  = input.value.trim();
+    if (!text) return;
+
+    document.getElementById('welcomeCard')?.remove();
+
+    // Add user message bubble
+    appendMessage('user', text, null);
+
+    input.value = '';
+    autoResize(input);
+    document.getElementById('sendBtn').disabled = true;
+
+    // Show typing indicator
+    const typingId = appendTyping();
+
+    // Simulate network latency (200–800ms, representative of a local vLLM call)
+    const latency = 200 + Math.random() * 600;
+    await sleep(latency);
+
+    removeTyping(typingId);
+
+    // Simulate a response (replace this with a real fetch to /v1/chat)
+    const response = simulateResponse(text, currentRole);
+    const tokens   = Math.floor(text.length / 4) + Math.floor(response.length / 4);
+    totalTokens   += tokens;
+
+    appendMessage('assistant', response, {
+      model:   ROLES[currentRole].modelName,
+      latency: Math.round(latency),
+      tokens:  tokens,
+    });
+
+    // Update usage meter
+    const maxTokens = parseInt(ROLES[currentRole].maxTokens.replace(',', ''));
+    const pct = Math.min(100, (totalTokens / maxTokens) * 100);
+    document.getElementById('tokenCount').textContent = totalTokens.toLocaleString();
+    document.getElementById('tokenFill').style.width  = pct + '%';
+
+    // Update running totals (simulated)
+    messageCount++;
+    document.getElementById('reqToday').textContent = (1284 + messageCount).toLocaleString();
+
+    document.getElementById('sendBtn').disabled = false;
+    document.getElementById('promptInput').focus();
+  }
+
+  // =========================================================================
+  // HELPERS
+  // =========================================================================
+  function appendMessage(role, content, meta) {
+    const msgs = document.getElementById('messages');
+    const icon = role === 'user'
+      ? (ROLES[currentRole]?.model ? '👤' : '👤')
+      : '🤖';
+
+    const metaHtml = meta ? `
+      <div class="bubble-meta">
+        <span>🎯 ${meta.model}</span>
+        <span>⏱ ${meta.latency}ms</span>
+        <span>🔢 ${meta.tokens} tokens</span>
+      </div>` : '';
+
+    msgs.innerHTML += `
+      <div class="message ${role}">
+        <div class="avatar">${icon}</div>
+        <div>
+          <div class="bubble">${escapeHtml(content)}</div>
+          ${metaHtml}
+        </div>
+      </div>`;
+    msgs.scrollTop = msgs.scrollHeight;
+  }
+
+  function appendTyping() {
+    const id   = 'typing-' + Date.now();
+    const msgs = document.getElementById('messages');
+    msgs.innerHTML += `
+      <div class="message assistant" id="${id}">
+        <div class="avatar">🤖</div>
+        <div class="bubble">
+          <div class="typing"><span></span><span></span><span></span></div>
+        </div>
+      </div>`;
+    msgs.scrollTop = msgs.scrollHeight;
+    return id;
+  }
+
+  function removeTyping(id) {
+    document.getElementById(id)?.remove();
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>');
+  }
+
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  function autoResize(ta) {
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
+  }
+
+  function handleKey(e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  }
+
+  // =========================================================================
+  // SIMULATED RESPONSES
+  // Replace this entire function with a real API call in production:
+  //
+  //   const resp = await fetch('/v1/chat', {
+  //     method: 'POST',
+  //     headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+  //     body: JSON.stringify({ model: ROLES[currentRole].model, messages: [{role:'user', content: text}] })
+  //   });
+  //   const data = await resp.json();
+  //   return data.content;
+  //
+  // =========================================================================
+  function simulateResponse(prompt, role) {
+    const p = prompt.toLowerCase();
+    if (p.includes('code') || p.includes('function') || p.includes('python') || p.includes('def '))
+      return "I've reviewed the code. Here are my findings:\n\n• Line 2: The discount calculation divides before subtracting. For a 20% discount on $100, this gives $100 − 20/100 = $99.80 instead of the expected $80. The correct formula is: price * (1 − discount_pct / 100)\n• The function has no input validation — it will silently produce wrong results for negative prices or discounts > 100.\n• Suggested fix:\n\n  def calculate_discount(price: float, discount_pct: float) -> float:\n      if not (0 <= discount_pct <= 100):\n          raise ValueError('discount_pct must be between 0 and 100')\n      return price * (1 - discount_pct / 100)";
+
+    if (p.includes('job') || p.includes('description') || p.includes('engineer'))
+      return "Senior Machine Learning Engineer\n\nWe are looking for a Senior ML Engineer to join our AI Platform team. You will design, build and maintain large-scale machine learning systems that power our core products.\n\nResponsibilities:\n• Fine-tune and serve large language models (LLMs) using tools such as vLLM, TGI or TensorRT-LLM\n• Build ML pipelines in Python using PyTorch and Hugging Face Transformers\n• Collaborate with product teams to identify and ship AI-powered features\n\nRequirements:\n• 5+ years of Python and ML engineering experience\n• Hands-on experience with LLM fine-tuning (LoRA, QLoRA, full fine-tune)\n• Production ML systems experience (Kubernetes, monitoring, CI/CD)";
+
+    if (p.includes('incident') || p.includes('outage') || p.includes('down'))
+      return "Post-Incident Report — Database Outage\n\nDate: 2024-11-07 | Duration: 23 minutes | Severity: P1\n\nSummary\nThe primary database server became unavailable at 14:32 UTC due to a full disk partition on /var/log. This caused all write operations to fail and triggered a cascade of downstream service errors.\n\nRoot Cause\nLog rotation was disabled during a maintenance window on 2024-10-30 and was not re-enabled. Log files accumulated unchecked for 8 days.\n\nRemediation\n1. Emergency: truncated oldest log files to restore 15 GB free space (14:41)\n2. Short-term: re-enabled logrotate with daily rotation and 7-day retention (14:55)\n3. Long-term: add disk usage monitoring alert at 80% capacity threshold\n\nAction Items\n• [ ] Add /var/log disk alert to Prometheus (owner: Ops, due: 2024-11-14)\n• [ ] Audit all servers for disabled logrotate configs (owner: SRE, due: 2024-11-21)";
+
+    if (p.includes('summary') || p.includes('summarise') || p.includes('board') || p.includes('executive'))
+      return "Executive Summary — Q3 Engineering Report\n\n• Infrastructure reliability improved to 99.94% uptime, up from 99.71% in Q2, driven by the completion of the database redundancy project.\n• The AI Platform launched on schedule, processing 1.2M inference requests in its first month at $0.0003 per request — 87% below our original frontier API cost estimate.\n• Engineering headcount grew from 42 to 51; attrition remained at 6% (industry average: 14%).\n• Three critical security patches were applied with zero customer-visible downtime.\n• Q4 priorities: mobile app performance overhaul, SOC 2 Type II certification completion, and scaling the AI Platform to 10M requests/month.";
+
+    if (p.includes('delay') || p.includes('shipment') || p.includes('logistics'))
+      return "Shipment Delay Impact Analysis — SH-20481\n\nAn 8-day delay on shipment SH-20481 (Shenzhen → Rotterdam) will have the following downstream effects:\n\n1. Inventory Risk: Current safety stock covers 6 days of demand. We will reach zero buffer on Day 7 without an alternative source.\n2. Production Impact: Assembly line B relies on this shipment for sub-assemblies. A stoppage costs approximately €18,000/day in lost production.\n3. Customer Commitments: 3 B2B orders scheduled for November 15 delivery are at risk.\n\nRecommended Actions:\n• Immediately source 500 units from secondary supplier (Supplier B, €0.40/unit premium)\n• Notify affected customers today with revised delivery estimates\n• Escalate with freight forwarder for priority unloading upon Rotterdam arrival\n• File delay claim with carrier (clause 8.3 of contract)";
+
+    return "Thank you for your question. Based on the context provided, here is my analysis:\n\nThis is a demo response from the Enterprise AI Platform. In production, this response would come from one of our self-hosted vLLM instances:\n\n• model: " + ROLES[role].modelName + "\n• served by: vllm-" + ROLES[role].model + ":800x\n• routed via: LiteLLM Proxy\n• data stays on-premises: ✓\n\nTo connect this UI to a live backend, replace the simulateResponse() function in frontend/index.html with a real fetch() call to POST /v1/chat on the Enterprise AI Gateway.";
+  }
+
+  // =========================================================================
+  // INITIALISE
+  // =========================================================================
+  selectRole('developer');
+</script>
+</body>
+</html>
